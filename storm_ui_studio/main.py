@@ -1,0 +1,1215 @@
+import sys, json, math
+from pathlib import Path
+from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, QTimer
+from PySide6.QtGui import (QAction, QColor, QBrush, QPen, QFont, QPainter, QPainterPath, QImage,
+                           QKeySequence, QShortcut)
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
+    QPushButton, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
+    QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QDockWidget,
+    QLineEdit, QSpinBox, QComboBox, QColorDialog, QFileDialog, QMessageBox,
+    QLabel, QToolBar, QStatusBar, QGroupBox, QDoubleSpinBox, QListWidget, QListWidgetItem, QAbstractItemView
+)
+
+try:  # execução como pacote (python -m storm_ui_studio.main)
+    from storm_ui_studio.geometry import (
+        GRID_SIZE, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
+        format_resolution, parse_resolution, resolution_from_project, fit_zoom)
+    from storm_ui_studio.components import (
+        CHANNEL_KINDS, RESIZABLE_KINDS, DEFAULT_COLOR, DEFAULT_TRACK, GAUGE_START_DEG,
+        GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra, fraction,
+        value_label, text_size)
+    from storm_ui_studio.lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
+    from storm_ui_studio.guide import wiring_guide
+    from storm_ui_studio.preview import draw_calls
+    from storm_ui_studio.rasterizer import render as render_pixels
+except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyInstaller
+    from geometry import (
+        GRID_SIZE, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
+        format_resolution, parse_resolution, resolution_from_project, fit_zoom)
+    from components import (
+        CHANNEL_KINDS, RESIZABLE_KINDS, DEFAULT_COLOR, DEFAULT_TRACK, GAUGE_START_DEG,
+        GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra, fraction,
+        value_label, text_size)
+    from lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
+    from guide import wiring_guide
+    from preview import draw_calls
+    from rasterizer import render as render_pixels
+
+APP_NAME = "Storm UI Studio"
+APP_VERSION = "0.6.0"
+PROJECT_FORMAT_VERSION = 4
+ROLE_KIND = 0
+ROLE_TEXT = 1
+ROLE_COLOR = 2
+ROLE_CHANNEL = 3
+ROLE_EXTRA = 4
+ROLE_LAYER_NAME = 5
+ROLE_VISIBLE = 6
+ROLE_STROKE = 7
+ROLE_FILL = 8
+
+
+class GameTextItem(QGraphicsTextItem):
+    """Texto/valor. Aqui só existe a GEOMETRIA (células de 5×5 px por caractere, posição
+    exata do `screen.drawText`) para seleção e arraste; quem DESENHA é a tela pixelada da
+    view (veja EditorScene.pixel_image). Para "value", o tamanho acompanha o texto exato
+    que o Lua desenha com valor 0."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.document().setDocumentMargin(0)
+        self.document().contentsChanged.connect(self.refresh)
+
+    def display_text(self):
+        text = self.toPlainText().replace("\n", " ")
+        if self.data(ROLE_KIND) == "value":
+            return value_label(text, self.data(ROLE_EXTRA))
+        return text
+
+    def refresh(self):
+        self.prepareGeometryChange()
+        self.update()
+
+    def boundingRect(self):
+        w, h = text_size(self.display_text())
+        return QRectF(0, 0, w, h)
+
+    def shape(self):
+        path = QPainterPath()
+        path.addRect(self.boundingRect())
+        return path
+
+    def paint(self, painter, option, widget=None):
+        pass  # desenhado pela tela pixelada
+
+
+class RectItem(QGraphicsRectItem):
+    def paint(self, painter, option, widget=None):
+        pass
+
+
+class CircleItem(QGraphicsEllipseItem):
+    def paint(self, painter, option, widget=None):
+        pass
+
+
+class LineItem(QGraphicsLineItem):
+    def paint(self, painter, option, widget=None):
+        pass
+
+
+class ProgressItem(QGraphicsRectItem):
+    """Barra de progresso (geometria + dados). Roles: ROLE_COLOR (barra), ROLE_FILL (fundo,
+    opcional), ROLE_STROKE (borda), ROLE_EXTRA (min, max, preview, orientation). O desenho
+    é feito pela tela pixelada; `preview` só existe no editor."""
+
+    def boundingRect(self):
+        return self.rect().adjusted(-1, -1, 1, 1)
+
+    def paint(self, painter, option, widget=None):
+        pass
+
+
+class GaugeItem(QGraphicsEllipseItem):
+    """Medidor circular (arco de 270°, começa embaixo à esquerda, sentido horário).
+    ROLE_COLOR = arco do valor, ROLE_FILL = trilho (opcional). Desenhado pela tela pixelada."""
+
+    def paint(self, painter, option, widget=None):
+        pass
+
+
+class EditorScene(QGraphicsScene):
+    """Cena do editor. A cena representa exatamente a tela do monitor:
+    sceneRect == (0, 0, screen_w, screen_h). A grade e o fundo são
+    desenhados por CanvasView (não são itens, logo nunca são exportados)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.screen_w, self.screen_h = DEFAULT_RESOLUTION
+        self.setSceneRect(0, 0, self.screen_w, self.screen_h)
+        self.grid_enabled = True
+
+    def set_resolution(self, w, h):
+        self.screen_w, self.screen_h = int(w), int(h)
+        self.setSceneRect(0, 0, self.screen_w, self.screen_h)
+        self._pixel_key = None
+        self.update()
+
+    def pixel_image(self):
+        """A tela do monitor exatamente como o jogo a desenha: w×h pixels duros, gerados
+        pelas MESMAS chamadas screen.* do Lua exportado (preview.draw_calls) e rasterizados
+        sem suavização. A view apenas a amplia por vizinho mais próximo."""
+        objs = self.exportable_items()
+        key = (self.screen_w, self.screen_h, json.dumps(objs, sort_keys=True, default=str))
+        if key != getattr(self, "_pixel_key", None):
+            data, w, h = render_pixels(draw_calls(objs), self.screen_w, self.screen_h)
+            self._pixel_img = QImage(data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
+            self._pixel_key = key
+        return self._pixel_img
+
+    def draw_grid(self):
+        # Compatibilidade: a grade agora é pintada pela view a partir da
+        # resolução atual; basta invalidar o fundo.
+        self.update()
+
+    @staticmethod
+    def item_geometry_rect(item):
+        """Retângulo da geometria do objeto em coordenadas de cena, sem a folga
+        da caneta (é o que a exportação Lua desenha)."""
+        if isinstance(item, (QGraphicsRectItem, QGraphicsEllipseItem)):
+            local = item.rect()
+        elif isinstance(item, QGraphicsLineItem):
+            line = item.line()
+            local = QRectF(line.p1(), line.p2()).normalized()
+        else:
+            local = item.boundingRect()
+        return item.mapRectToScene(local)
+
+    def out_of_bounds_count(self):
+        screen = QRectF(0, 0, self.screen_w, self.screen_h)
+        return sum(1 for it in self.items()
+                   if it.data(ROLE_KIND) and not screen.contains(self.item_geometry_rect(it)))
+
+    def add_object(self, kind):
+        if kind == "text":
+            item = GameTextItem("TEXT")
+            item.setDefaultTextColor(QColor("#EAF2F5"))
+            item.setPos(16, 8)
+            item.setData(ROLE_KIND, "text")
+            item.setData(ROLE_TEXT, "TEXT")
+            item.setData(ROLE_COLOR, "#EAF2F5")
+        elif kind == "value":
+            item = GameTextItem("VALUE")
+            item.setDefaultTextColor(QColor("#69D9F4"))
+            item.setPos(16, 24)
+            item.setData(ROLE_KIND, "value")
+            item.setData(ROLE_TEXT, "VALUE")
+            item.setData(ROLE_COLOR, "#69D9F4")
+            item.setData(ROLE_CHANNEL, 1)
+            item.setData(ROLE_EXTRA, default_extra("value"))
+        elif kind == "progress":
+            item = ProgressItem(0, 0, 64, 16)
+            item.setPen(QPen(Qt.PenStyle.NoPen))
+            item.setPos(16, 40)
+            item.setData(ROLE_KIND, "progress")
+            item.setData(ROLE_COLOR, DEFAULT_COLOR)
+            item.setData(ROLE_STROKE, DEFAULT_COLOR)
+            item.setData(ROLE_FILL, DEFAULT_TRACK)
+            item.setData(ROLE_CHANNEL, 1)
+            item.setData(ROLE_EXTRA, default_extra("progress"))
+        elif kind == "gauge":
+            item = GaugeItem(0, 0, 48, 48)
+            item.setPen(QPen(Qt.PenStyle.NoPen))
+            item.setPos(104, 40)
+            item.setData(ROLE_KIND, "gauge")
+            item.setData(ROLE_COLOR, DEFAULT_COLOR)
+            item.setData(ROLE_STROKE, None)
+            item.setData(ROLE_FILL, DEFAULT_TRACK)
+            item.setData(ROLE_CHANNEL, 1)
+            item.setData(ROLE_EXTRA, default_extra("gauge"))
+        elif kind == "rect":
+            item = RectItem(0, 0, 48, 24)
+            item.setBrush(QBrush(QColor(0,0,0,0)))
+            item.setPen(QPen(QColor("#69D9F4"), 1))
+            item.setPos(20, 20)
+            item.setData(ROLE_KIND, "rect")
+            item.setData(ROLE_COLOR, "#69D9F4")
+        elif kind == "filled_rect":
+            kind = "rect"
+            item = RectItem(0, 0, 48, 24)
+            item.setBrush(QBrush(QColor(0,0,0,0)))
+            item.setPen(QPen(QColor("#69D9F4"), 1))
+            item.setPos(20, 20)
+            item.setData(ROLE_KIND, "rect")
+            item.setData(ROLE_COLOR, "#69D9F4")
+        elif kind == "circle":
+            item = CircleItem(0, 0, 24, 24)
+            item.setBrush(QBrush(QColor(0,0,0,0)))
+            item.setPen(QPen(QColor("#69D9F4"), 1))
+            item.setPos(30, 30)
+            item.setData(ROLE_KIND, "circle")
+            item.setData(ROLE_COLOR, "#69D9F4")
+        elif kind == "line":
+            item = LineItem(0, 0, 40, 0)
+            item.setPen(QPen(QColor("#69D9F4"), 1))
+            item.setPos(20, 20)
+            item.setData(ROLE_KIND, "line")
+            item.setData(ROLE_COLOR, "#69D9F4")
+        else:
+            return None
+        item.setFlag(item.GraphicsItemFlag.ItemIsMovable, True)
+        item.setFlag(item.GraphicsItemFlag.ItemIsSelectable, True)
+        item.setFlag(item.GraphicsItemFlag.ItemSendsGeometryChanges, True)
+        item.setZValue(max([it.zValue() for it in self.items() if it.data(ROLE_KIND)] or [0]) + 1)
+        item.setData(ROLE_LAYER_NAME, {"progress": "Barra de progresso",
+                                       "gauge": "Medidor circular"}.get(kind, kind.title()))
+        item.setData(ROLE_VISIBLE, True)
+        if isinstance(item, GameTextItem):
+            item.refresh()
+        if item.data(ROLE_KIND) in ("rect", "circle"):
+            item.setData(ROLE_STROKE, "#69D9F4")
+            item.setData(ROLE_FILL, None)
+        elif item.data(ROLE_KIND) == "line":
+            item.setData(ROLE_STROKE, "#69D9F4")
+            item.setData(ROLE_FILL, None)
+        self.addItem(item)
+        self.clearSelection()
+        item.setSelected(True)
+        return item
+
+    def exportable_items(self, include_hidden=False):
+        result = []
+        for item in sorted(self.items(), key=lambda it: it.zValue()):
+            kind = item.data(ROLE_KIND)
+            if not kind or (not include_hidden and not item.isVisible()):
+                continue
+            p = item.pos()
+            d = {"kind": kind, "x": round(p.x(), 2), "y": round(p.y(), 2),
+                 "color": item.data(ROLE_COLOR) or "#FFFFFF",
+                 "layer": item.data(ROLE_LAYER_NAME) or item.data(ROLE_KIND).title(),
+                 "z": item.zValue(), "visible": item.isVisible(),
+                 "stroke": item.data(ROLE_STROKE) or item.data(ROLE_COLOR) or "#FFFFFF",
+                 "fill": item.data(ROLE_FILL)}
+            if kind in ("text", "value"):
+                d["text"] = item.toPlainText()
+            if kind in CHANNEL_KINDS:
+                d["channel"] = int(item.data(ROLE_CHANNEL) or 1)
+                d["extra"] = merged_extra(kind, item.data(ROLE_EXTRA))
+            if kind in ("rect", "filled_rect", "circle", "progress", "gauge"):
+                r = item.rect()
+                d["w"], d["h"] = round(r.width(),2), round(r.height(),2)
+            if kind == "line":
+                l = item.line()
+                d["x2"], d["y2"] = round(l.x2(),2), round(l.y2(),2)
+            result.append(d)
+        return result
+
+class CanvasView(QGraphicsView):
+    HANDLE_RADIUS = 6
+    MARGIN = 16  # folga (px de cena) ao redor do monitor na área rolável
+    COLOR_OUTSIDE = QColor("#202833")
+    COLOR_SCREEN = QColor("#000000")  # a exportação limpa a tela com preto
+    COLOR_GRID = QColor(110, 150, 175, 55)   # translúcida: aparece sobre os pixels sem escondê-los
+    COLOR_BORDER = QColor("#4A6072")
+
+    def __init__(self, scene):
+        super().__init__(scene)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(520, 360)
+        self.scale(2.0, 2.0)
+        # redimensionamento por alças
+        self._resize_handle = None
+        self._resize_item = None
+        self._resize_start = None
+        self._resize_origin = None      # (x, y, w, h) em coordenadas de cena
+        # arraste (movimentação) com encaixe
+        self._drag_items = []           # [(item, posição original)]
+        self._drag_anchor = None
+        self._drag_press = None
+        self._drag_press_view = None
+        self._dragging = False
+        self.snap_enabled = True
+        self.setMouseTracking(True)
+        self.setCacheMode(QGraphicsView.CacheModeFlag.CacheNone)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.set_screen_size(scene.screen_w, scene.screen_h)
+
+    # ---------------------------------------------------- tela / zoom
+    def set_screen_size(self, w, h):
+        """A área rolável da view é o monitor mais uma margem; a cena em si
+        continua sendo exatamente (0, 0, w, h)."""
+        m = self.MARGIN
+        self.setSceneRect(QRectF(-m, -m, w + 2 * m, h + 2 * m))
+
+    def fit_screen(self):
+        scene = self.scene()
+        vp = self.viewport().size()
+        zoom = fit_zoom(vp.width(), vp.height(), scene.screen_w, scene.screen_h,
+                        margin=self.MARGIN)
+        self.resetTransform()
+        self.scale(zoom, zoom)
+        self.centerOn(scene.screen_w / 2, scene.screen_h / 2)
+        self.viewport().update()
+
+    def wheelEvent(self, event):
+        factor = 1.15 if event.angleDelta().y() > 0 else (1 / 1.15)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        current = self.transform().m11()
+        if 0.35 <= current * factor <= 12:
+            self.scale(factor, factor)
+        event.accept()
+
+    # ------------------------------------------------------ pintura
+    def drawBackground(self, painter, rect):
+        scene = self.scene()
+        w, h = scene.screen_w, scene.screen_h
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(rect, self.COLOR_OUTSIDE)
+        screen = QRectF(0, 0, w, h)
+        painter.fillRect(screen, self.COLOR_SCREEN)
+        # Tela do jogo: pixels duros ampliados por vizinho mais próximo (sem suavização).
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawImage(screen, scene.pixel_image())
+        visible = screen.intersected(rect)
+        if not visible.isEmpty() and scene.grid_enabled:
+            pen = QPen(self.COLOR_GRID)
+            pen.setCosmetic(True)
+            pen.setWidth(1)
+            painter.setPen(pen)
+            lines = []
+            x = math.ceil(visible.left() / GRID_SIZE) * GRID_SIZE
+            while x <= visible.right():
+                lines.append(QLineF(x, visible.top(), x, visible.bottom()))
+                x += GRID_SIZE
+            y = math.ceil(visible.top() / GRID_SIZE) * GRID_SIZE
+            while y <= visible.bottom():
+                lines.append(QLineF(visible.left(), y, visible.right(), y))
+                y += GRID_SIZE
+            painter.drawLines(lines)
+        painter.restore()
+
+    def drawForeground(self, painter, rect):
+        super().drawForeground(painter, rect)
+        scene = self.scene()
+        screen = QRectF(0, 0, scene.screen_w, scene.screen_h)
+        # Tudo fora do monitor é escurecido: no jogo isso não aparece.
+        painter.save()
+        outside = QPainterPath()
+        outside.addRect(rect)
+        inside = QPainterPath()
+        inside.addRect(screen)
+        painter.fillPath(outside.subtracted(inside), QBrush(QColor(16, 22, 28, 215)))
+        pen = QPen(self.COLOR_BORDER)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(screen)
+        painter.restore()
+
+        item = self._selected_item()
+        if item is None or not item.data(ROLE_KIND) or not item.isVisible():
+            return
+        if not isinstance(item, (QGraphicsRectItem, QGraphicsEllipseItem, QGraphicsTextItem)):
+            return
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        bounds = self._item_scene_rect(item)
+        top_left = self.mapFromScene(bounds.topLeft())
+        bottom_right = self.mapFromScene(bounds.bottomRight())
+        painter.setPen(QPen(QColor("#55B8FF"), 1, Qt.PenStyle.DashLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        from PySide6.QtCore import QRect
+        painter.drawRect(QRect(top_left, bottom_right))
+        painter.setPen(QPen(QColor("#0D2433"), 1))
+        painter.setBrush(QBrush(QColor("#EAF6FF")))
+        if self._resizable(item):  # texto tem tamanho fixo no jogo: sem alças
+            for point in self._handle_points(item).values():
+                center = self.mapFromScene(point)
+                painter.drawRect(center.x() - 4, center.y() - 4, 8, 8)
+        painter.restore()
+
+    # ------------------------------------------------ seleção / alças
+    def _selected_item(self):
+        selected = self.scene().selectedItems()
+        return selected[0] if selected else None
+
+    @staticmethod
+    def _item_scene_rect(item):
+        return EditorScene.item_geometry_rect(item)
+
+    @staticmethod
+    def _resizable(item):
+        return isinstance(item, (QGraphicsRectItem, QGraphicsEllipseItem))
+
+    def _handle_points(self, item):
+        r = self._item_scene_rect(item)
+        return {
+            "nw": r.topLeft(), "ne": r.topRight(),
+            "sw": r.bottomLeft(), "se": r.bottomRight()
+        }
+
+    def _hit_handle(self, pos):
+        item = self._selected_item()
+        if item is None or not item.data(ROLE_KIND) or not item.isVisible():
+            return None
+        if not self._resizable(item):
+            return None
+        for name, point in self._handle_points(item).items():
+            view_point = self.mapFromScene(point)
+            if (view_point - pos).manhattanLength() <= self.HANDLE_RADIUS * 2:
+                return name
+        return None
+
+    # --------------------------------------------- redimensionamento
+    def _begin_resize(self, item, handle, scene_pos):
+        self._resize_handle = handle
+        self._resize_item = item
+        self._resize_start = scene_pos
+        r = self._item_scene_rect(item)
+        self._resize_origin = (r.x(), r.y(), r.width(), r.height())
+
+    def _update_resize(self, scene_pos):
+        item = self._resize_item
+        dx = scene_pos.x() - self._resize_start.x()
+        dy = scene_pos.y() - self._resize_start.y()
+        handle = self._resize_handle
+        origin = self._resize_origin
+        if isinstance(item, (QGraphicsRectItem, QGraphicsEllipseItem)):
+            # Só as bordas arrastadas encaixam na grade de 8 px; a geometria é
+            # sempre normalizada (rect em 0,0 e posição em pos) para que Lua e
+            # projeto salvo reflitam exatamente o que aparece na tela.
+            x, y, w, h = resize_rect(origin, handle, dx, dy, snap=self.snap_enabled)
+            item.setPos(x, y)
+            item.setRect(0, 0, w, h)
+        self.viewport().update()
+
+    def _end_resize(self):
+        self._resize_handle = None
+        self._resize_item = None
+        self._resize_start = None
+        self._resize_origin = None
+        self.viewport().update()
+
+    # ---------------------------------------------------- movimentação
+    def _begin_drag(self, view_pos):
+        self._drag_items = []
+        self._dragging = False
+        hit = self.itemAt(view_pos)
+        while hit is not None and not hit.data(ROLE_KIND):
+            hit = hit.parentItem()
+        if hit is None:
+            return
+        selected = [it for it in self.scene().selectedItems() if it.data(ROLE_KIND)]
+        if hit not in selected:
+            return
+        self._drag_items = [(it, QPointF(it.pos())) for it in selected]
+        self._drag_anchor = QPointF(hit.pos())
+        self._drag_press = self.mapToScene(view_pos)
+        self._drag_press_view = view_pos
+
+    def _update_drag(self, view_pos):
+        if not self._dragging:
+            if (view_pos - self._drag_press_view).manhattanLength() < QApplication.startDragDistance():
+                # Um simples clique não pode deslocar (nem encaixar) o objeto.
+                for item, origin in self._drag_items:
+                    item.setPos(origin)
+                return
+            self._dragging = True
+        current = self.mapToScene(view_pos)
+        dx = current.x() - self._drag_press.x()
+        dy = current.y() - self._drag_press.y()
+        dx, dy = snap_drag_delta(self._drag_anchor.x(), self._drag_anchor.y(),
+                                 dx, dy, self.snap_enabled)
+        # Posição sempre calculada a partir da origem do arraste: sobrescreve
+        # o deslocamento incremental do Qt e mantém o encaixe estável.
+        for item, origin in self._drag_items:
+            item.setPos(origin.x() + dx, origin.y() + dy)
+
+    # ----------------------------------------------------------- mouse
+    def mousePressEvent(self, event):
+        left = event.button() == Qt.MouseButton.LeftButton
+        if left:
+            pos = event.position().toPoint()
+            handle = self._hit_handle(pos)
+            item = self._selected_item()
+            if handle and item is not None:
+                self._begin_resize(item, handle, self.mapToScene(pos))
+                event.accept()
+                return
+        self._drag_items = []
+        self._dragging = False
+        super().mousePressEvent(event)
+        if left:
+            self._begin_drag(event.position().toPoint())
+
+    def mouseMoveEvent(self, event):
+        pos = event.position().toPoint()
+        if self._resize_handle and self._resize_item is not None:
+            self._update_resize(self.mapToScene(pos))
+            event.accept()
+            return
+        if self._drag_items and (event.buttons() & Qt.MouseButton.LeftButton):
+            super().mouseMoveEvent(event)
+            self._update_drag(pos)
+            return
+        handle = self._hit_handle(pos)
+        if handle:
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor if handle in ("nw", "se") else Qt.CursorShape.SizeBDiagCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._resize_handle:
+            self._end_resize()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+        self._drag_items = []
+        self._dragging = False
+        self.viewport().update()
+
+class Inspector(QWidget):
+    LABELS = {  # rótulos dos botões de cor conforme o tipo de objeto
+        "text": ("Cor do texto", None, None),
+        "value": ("Cor do texto", None, None),
+        "rect": (None, "Borda", "Preenchimento"),
+        "circle": (None, "Borda", "Preenchimento"),
+        "line": (None, "Cor da linha", None),
+        "progress": ("Cor da barra", "Borda", "Fundo"),
+        "gauge": ("Cor do arco", None, "Trilho"),
+    }
+
+    def __init__(self, changed):
+        super().__init__()
+        self.changed = changed
+        self.current = None
+        self.form = QFormLayout(self)
+        self.name = QLabel("Selecione um objeto")
+        self.x = QDoubleSpinBox(); self.x.setRange(-1000,1000); self.x.setDecimals(1)
+        self.y = QDoubleSpinBox(); self.y.setRange(-1000,1000); self.y.setDecimals(1)
+        self.text = QLineEdit()
+        self.channel = QSpinBox(); self.channel.setRange(1,32)
+        self.vmin = QDoubleSpinBox(); self.vmax = QDoubleSpinBox(); self.preview = QDoubleSpinBox()
+        for w in (self.vmin, self.vmax, self.preview):
+            w.setRange(-1000000, 1000000); w.setDecimals(2)
+        self.orientation = QComboBox()
+        self.orientation.addItem("Horizontal", "horizontal")
+        self.orientation.addItem("Vertical", "vertical")
+        self.thickness = QDoubleSpinBox(); self.thickness.setRange(1, 64); self.thickness.setDecimals(1)
+        self.decimals = QSpinBox(); self.decimals.setRange(0, 6)
+        self.suffix = QLineEdit()
+        self.color_btn = QPushButton("Cor")
+        self.stroke_btn = QPushButton("Cor da borda")
+        self.fill_btn = QPushButton("Escolher preenchimento")
+        self.fill_clear_btn = QPushButton("Remover preenchimento")
+        self.color_btn.clicked.connect(self.pick_color)
+        self.stroke_btn.clicked.connect(self.pick_stroke)
+        self.fill_btn.clicked.connect(self.pick_fill)
+        self.fill_clear_btn.clicked.connect(self.clear_fill)
+        self.form.addRow(self.name)
+        self.form.addRow("X", self.x); self.form.addRow("Y", self.y)
+        self.form.addRow("Texto", self.text)
+        self.form.addRow("Canal Composite (número)", self.channel)
+        self.form.addRow("Valor mínimo", self.vmin)
+        self.form.addRow("Valor máximo", self.vmax)
+        self.form.addRow("Pré-visualização", self.preview)
+        self.form.addRow("Sentido", self.orientation)
+        self.form.addRow("Espessura do arco", self.thickness)
+        self.form.addRow("Casas decimais", self.decimals)
+        self.form.addRow("Sufixo", self.suffix)
+        self.form.addRow("Cor", self.color_btn)
+        self.form.addRow("Borda", self.stroke_btn)
+        self.form.addRow("Preenchimento", self.fill_btn)
+        self.form.addRow("", self.fill_clear_btn)
+        self._optional = [self.text, self.channel, self.vmin, self.vmax, self.preview, self.orientation,
+                          self.thickness, self.decimals, self.suffix, self.color_btn, self.stroke_btn,
+                          self.fill_btn, self.fill_clear_btn]
+        self._inputs = [self.x, self.y, self.text, self.channel, self.vmin, self.vmax, self.preview,
+                        self.orientation, self.thickness, self.decimals, self.suffix]
+        for w in (self.x, self.y, self.channel, self.vmin, self.vmax, self.preview,
+                  self.thickness, self.decimals):
+            w.valueChanged.connect(self.apply)
+        self.orientation.currentIndexChanged.connect(self.apply)
+        self.text.editingFinished.connect(self.apply)
+        self.suffix.editingFinished.connect(self.apply)
+        self.vmin.setToolTip("Valor do canal que corresponde a 0%")
+        self.vmax.setToolTip("Valor do canal que corresponde a 100%")
+        self.preview.setToolTip("Valor usado só para desenhar no editor; não vai para o Lua")
+        self._show_rows(None)
+
+    def _row_label(self, widget, text):
+        label = self.form.labelForField(widget)
+        if label is not None:
+            label.setText(text)
+
+    def _show_rows(self, kind):
+        visible = {
+            "text": {self.text, self.color_btn},
+            "value": {self.text, self.channel, self.decimals, self.suffix, self.color_btn},
+            "rect": {self.stroke_btn, self.fill_btn, self.fill_clear_btn},
+            "circle": {self.stroke_btn, self.fill_btn, self.fill_clear_btn},
+            "line": {self.stroke_btn},
+            "progress": {self.channel, self.vmin, self.vmax, self.preview, self.orientation,
+                         self.color_btn, self.stroke_btn, self.fill_btn, self.fill_clear_btn},
+            "gauge": {self.channel, self.vmin, self.vmax, self.preview, self.thickness,
+                      self.color_btn, self.fill_btn, self.fill_clear_btn},
+        }.get(kind, set())
+        for w in self._optional:
+            self.form.setRowVisible(w, w in visible)
+        self.x.setEnabled(kind is not None); self.y.setEnabled(kind is not None)
+        if kind:
+            color, stroke, fill = self.LABELS[kind]
+            if color: self._row_label(self.color_btn, color)
+            if stroke: self._row_label(self.stroke_btn, stroke)
+            if fill: self._row_label(self.fill_btn, fill)
+            self._row_label(self.text, "Rótulo" if kind == "value" else "Texto")
+
+    def set_item(self, item):
+        self.current = None
+        if not item or not item.data(ROLE_KIND):
+            self.name.setText("Selecione um objeto")
+            self._show_rows(None)
+            return
+        kind = item.data(ROLE_KIND)
+        self.name.setText(f"Objeto: {item.data(ROLE_LAYER_NAME) or kind}")
+        self._show_rows(kind)
+        for w in self._inputs:
+            w.blockSignals(True)
+        self.x.setValue(item.pos().x()); self.y.setValue(item.pos().y())
+        self.text.setText(item.toPlainText() if kind in ("text", "value") else "")
+        self.channel.setValue(int(item.data(ROLE_CHANNEL) or 1))
+        if kind in ("progress", "gauge"):
+            ex = merged_extra(kind, item.data(ROLE_EXTRA))
+            self.vmin.setValue(ex["min"]); self.vmax.setValue(ex["max"]); self.preview.setValue(ex["preview"])
+            if kind == "progress":
+                self.orientation.setCurrentIndex(max(0, self.orientation.findData(ex["orientation"])))
+            else:
+                self.thickness.setValue(ex["thickness"])
+        if kind == "value":
+            ex = merged_extra(kind, item.data(ROLE_EXTRA))
+            self.decimals.setValue(int(ex["decimals"])); self.suffix.setText(ex["suffix"])
+        for w in self._inputs:
+            w.blockSignals(False)
+        self.current = item
+        self._refresh_fill_buttons()
+
+    def _refresh_fill_buttons(self):
+        item = self.current
+        has_fill = bool(item and item.data(ROLE_FILL))
+        self.fill_btn.setText("Alterar cor" if has_fill else "Escolher cor")
+        self.fill_clear_btn.setText("Remover")
+        self.fill_clear_btn.setEnabled(has_fill)
+
+    def sync_position(self):
+        """Mantém X/Y iguais à posição real do objeto após arrastar/redimensionar
+        (senão editar só o X reaplicaria um Y desatualizado)."""
+        item = self.current
+        if not item or not item.data(ROLE_KIND) or item.scene() is None:
+            return
+        if self.x.hasFocus() or self.y.hasFocus():
+            return
+        p = item.pos()
+        if abs(self.x.value() - p.x()) < 0.05 and abs(self.y.value() - p.y()) < 0.05:
+            return
+        self.x.blockSignals(True); self.y.blockSignals(True)
+        self.x.setValue(p.x()); self.y.setValue(p.y())
+        self.x.blockSignals(False); self.y.blockSignals(False)
+
+    def pick_color(self):
+        if not self.current:
+            return
+        c = QColorDialog.getColor(QColor(self.current.data(ROLE_COLOR) or "#FFFFFF"), self)
+        if not c.isValid():
+            return
+        self.set_color(c)
+
+    def set_color(self, c):
+        self.current.setData(ROLE_COLOR, c.name().upper())
+        if isinstance(self.current, QGraphicsTextItem):
+            self.current.setDefaultTextColor(c)
+        self.current.update()
+        self.changed()
+
+    def pick_stroke(self):
+        if not self.current or not self.current.data(ROLE_KIND) in ("rect","circle","line","progress"):
+            return
+        initial = QColor(self.current.data(ROLE_STROKE) or "#69D9F4")
+        c = QColorDialog.getColor(initial, self, "Cor da borda")
+        if not c.isValid(): return
+        self.set_stroke(c)
+
+    def set_stroke(self, c):
+        self.current.setData(ROLE_STROKE, c.name().upper())
+        if self.current.data(ROLE_KIND) in ("rect", "circle", "line"):
+            pen = self.current.pen(); pen.setColor(c); self.current.setPen(pen)
+        self.current.update()
+        self.changed()
+
+    def pick_fill(self):
+        if not self.current or self.current.data(ROLE_KIND) not in ("rect","circle","progress","gauge"):
+            return
+        initial = QColor(self.current.data(ROLE_FILL) or DEFAULT_TRACK)
+        c = QColorDialog.getColor(initial, self, "Cor do preenchimento")
+        if not c.isValid(): return
+        self.set_fill(c)
+
+    def set_fill(self, c):
+        self.current.setData(ROLE_FILL, c.name().upper())
+        if self.current.data(ROLE_KIND) in ("rect", "circle"):
+            self.current.setBrush(QBrush(c))
+        self.current.update()
+        self._refresh_fill_buttons()
+        self.changed()
+
+    def clear_fill(self):
+        if not self.current or self.current.data(ROLE_KIND) not in ("rect","circle","progress","gauge"):
+            return
+        self.current.setData(ROLE_FILL, None)
+        if self.current.data(ROLE_KIND) in ("rect", "circle"):
+            self.current.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        self.current.update()
+        self._refresh_fill_buttons()
+        self.changed()
+
+    def apply(self, *_):
+        item = self.current
+        if not item:
+            return
+        kind = item.data(ROLE_KIND)
+        item.setPos(self.x.value(), self.y.value())
+        if kind in ("text", "value"):
+            item.setPlainText(self.text.text())
+        if kind in CHANNEL_KINDS:
+            item.setData(ROLE_CHANNEL, self.channel.value())
+        if kind == "value":
+            ex = merged_extra(kind, item.data(ROLE_EXTRA))
+            ex["decimals"] = self.decimals.value(); ex["suffix"] = self.suffix.text()
+            item.setData(ROLE_EXTRA, ex)
+        elif kind in ("progress", "gauge"):
+            ex = merged_extra(kind, item.data(ROLE_EXTRA))
+            ex["min"], ex["max"], ex["preview"] = self.vmin.value(), self.vmax.value(), self.preview.value()
+            if kind == "progress":
+                ex["orientation"] = self.orientation.currentData() or "horizontal"
+            else:
+                ex["thickness"] = self.thickness.value()
+            item.setData(ROLE_EXTRA, ex)
+        if isinstance(item, GameTextItem):
+            item.refresh()
+        item.update()
+        self.changed()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION} — Editor visual")
+        self.resize(1280, 800)
+        self.scene = EditorScene(self)
+        self.view = CanvasView(self.scene)
+        self.inspector = Inspector(self.update_status)
+        self.project_path = None
+        self.limit = DEFAULT_LIMIT
+        self.snap_enabled = True
+        self.history = []
+        self.history_index = -1
+        self._history_restoring = False
+        self._history_timer = QTimer(self)
+        self._history_timer.setSingleShot(True)
+        self._history_timer.timeout.connect(self.capture_history)
+
+        central = QWidget()
+        layout = QHBoxLayout(central)
+        left = QVBoxLayout()
+        left.addWidget(QLabel("<b>Ferramentas</b>"))
+        for label, kind in [("Texto","text"),("Valor de sensor","value"),("Retângulo","rect"),
+                            ("Círculo","circle"),("Linha","line"),
+                            ("Barra de progresso","progress"),("Medidor circular","gauge")]:
+            b = QPushButton(label); b.clicked.connect(lambda checked=False,k=kind:self.add_tool(k))
+            left.addWidget(b)
+        left.addSpacing(14)
+        left.addWidget(QLabel("<b>Monitor</b>"))
+        self.resolution = QComboBox()
+        self.resolution.addItems(["32 × 32","32 × 64","32 × 96","64 × 64","64 × 96","96 × 96","160 × 96","288 × 160"])
+        self.resolution.setCurrentText("288 × 160")
+        self.resolution.currentTextChanged.connect(self.change_resolution)
+        left.addWidget(self.resolution)
+        left.addStretch()
+        left_widget = QWidget(); left_widget.setLayout(left); left_widget.setMaximumWidth(190)
+
+        layout.addWidget(left_widget)
+        layout.addWidget(self.view, 1)
+        right = QVBoxLayout()
+        right.addWidget(QLabel("<b>Propriedades</b>"))
+        right.addWidget(self.inspector)
+        right.addSpacing(12)
+        right.addWidget(QLabel("<b>Camadas</b>"))
+        self.layers = QListWidget()
+        self.layers.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.layers.currentRowChanged.connect(self.layer_selected)
+        right.addWidget(self.layers, 1)
+        layer_buttons = QHBoxLayout()
+        self.layer_up_btn = QPushButton("↑")
+        self.layer_down_btn = QPushButton("↓")
+        self.layer_visibility_btn = QPushButton("Ocultar")
+        self.layer_rename_btn = QPushButton("Renomear")
+        self.layer_up_btn.clicked.connect(lambda: self.move_layer(-1))
+        self.layer_down_btn.clicked.connect(lambda: self.move_layer(1))
+        self.layer_visibility_btn.clicked.connect(self.toggle_layer_visibility)
+        self.layer_rename_btn.clicked.connect(self.rename_layer)
+        for btn in (self.layer_up_btn, self.layer_down_btn):
+            btn.setMaximumWidth(42)
+            layer_buttons.addWidget(btn)
+        right.addLayout(layer_buttons)
+        right.addWidget(self.layer_visibility_btn)
+        right.addWidget(self.layer_rename_btn)
+        right.addStretch()
+        right_widget = QWidget(); right_widget.setLayout(right); right_widget.setMinimumWidth(230); right_widget.setMaximumWidth(290)
+        layout.addWidget(right_widget)
+        self.setCentralWidget(central)
+
+        self.scene.selectionChanged.connect(self.selection_changed)
+        self.scene.changed.connect(lambda *_: self.update_status())
+        self.scene.changed.connect(lambda *_: self.inspector.sync_position())
+        self.scene.changed.connect(lambda *_: self.schedule_history())
+        self.refresh_layers()
+        self.create_toolbar()
+        self.capture_history(force=True)
+        self.setStatusBar(QStatusBar())
+        self.update_status()
+
+    def create_toolbar(self):
+        tb = QToolBar("Projeto"); self.addToolBar(tb)
+        for label, fn in [("Novo",self.new_project),("Abrir",self.open_project),("Salvar",self.save_project),
+                          ("Desfazer",self.undo),("Refazer",self.redo),("Excluir",self.delete_selected),
+                          ("Exportar Lua",self.export_lua),("Guia de montagem",self.show_wiring)]:
+            a = QAction(label, self); a.triggered.connect(fn); tb.addAction(a)
+            if label == "Desfazer": a.setShortcut("Ctrl+Z")
+            if label == "Refazer": a.setShortcut("Ctrl+Y")
+        self.snap_action = QAction(f"Encaixe: ligado ({GRID_SIZE} px)", self)
+        self.snap_action.setCheckable(True); self.snap_action.setChecked(True)
+        self.snap_action.triggered.connect(self.toggle_snap)
+        tb.addAction(self.snap_action)
+        # Delete só vale com o foco no canvas ou na lista de camadas (não rouba a tecla
+        # dos campos de texto/números do painel de propriedades).
+        for widget in (self.view, self.layers):
+            sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), widget)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(self.delete_selected)
+        self.limit_action = QAction(f"Limite por bloco: {self.limit}", self)
+        self.limit_action.triggered.connect(self.cycle_limit)
+        tb.addAction(self.limit_action)
+        fit_action = QAction("Ajustar zoom", self)
+        fit_action.setShortcut("Ctrl+0")
+        fit_action.triggered.connect(self.view.fit_screen)
+        tb.addAction(fit_action)
+
+    def delete_selected(self):
+        """Exclui os objetos selecionados (atalho Delete / botão Excluir). Desfazer restaura."""
+        items = [it for it in self.scene.selectedItems() if it.data(ROLE_KIND)]
+        if not items:
+            return
+        self.view._drag_items = []
+        self.view._dragging = False
+        for item in items:
+            self.scene.removeItem(item)
+        self.inspector.set_item(None)
+        self.refresh_layers()
+        self.update_status()
+        self.schedule_history()
+        self.view.viewport().update()
+        self.statusBar().showMessage(f"{len(items)} objeto(s) excluído(s).", 3000)
+
+    LIMIT_CHOICES = (4096, 8192)
+
+    def set_limit(self, limit):
+        self.limit = int(limit) if int(limit) in self.LIMIT_CHOICES else DEFAULT_LIMIT
+        self.limit_action.setText(f"Limite por bloco: {self.limit}")
+        self.update_status()
+
+    def cycle_limit(self):
+        """Alterna 4096 <-> 8192 (fontes divergem conforme a versão do jogo)."""
+        i = self.LIMIT_CHOICES.index(self.limit) if self.limit in self.LIMIT_CHOICES else 0
+        self.set_limit(self.LIMIT_CHOICES[(i + 1) % len(self.LIMIT_CHOICES)])
+        self.schedule_history()
+
+    def toggle_snap(self, checked):
+        self.snap_enabled = checked
+        self.view.snap_enabled = checked
+        self.snap_action.setText(f"Encaixe: ligado ({GRID_SIZE} px)" if checked else "Encaixe: desligado")
+
+    def add_tool(self, kind):
+        item = self.scene.add_object(kind)
+        if item is not None and self.snap_enabled:
+            x, y = snap_point(item.pos().x(), item.pos().y(), True)
+            item.setPos(x, y)
+
+    def schedule_history(self):
+        if not self._history_restoring:
+            self._history_timer.start(500)
+
+    def capture_history(self, force=False):
+        if self._history_restoring: return
+        state = json.dumps(self.project_data(), sort_keys=True, ensure_ascii=False)
+        if self.history and self.history[self.history_index] == state: return
+        if self.history_index < len(self.history)-1:
+            self.history = self.history[:self.history_index+1]
+        self.history.append(state)
+        if len(self.history) > 80: self.history.pop(0)
+        self.history_index = len(self.history)-1
+
+    def undo(self):
+        self._history_timer.stop()
+        if self.history_index <= 0: return
+        self.history_index -= 1
+        self.restore_history(self.history[self.history_index])
+
+    def redo(self):
+        self._history_timer.stop()
+        if self.history_index >= len(self.history)-1: return
+        self.history_index += 1
+        self.restore_history(self.history[self.history_index])
+
+    def restore_history(self, state):
+        self._history_restoring = True
+        try:
+            self.load_project_data(json.loads(state))
+        finally:
+            self._history_restoring = False
+
+    def selection_changed(self):
+        selected = self.scene.selectedItems()
+        self.inspector.set_item(selected[0] if selected else None)
+        self.view.viewport().update()
+        self.refresh_layers(selected[0] if selected else None)
+
+    def refresh_layers(self, select_item=None):
+        """Rebuild the Photoshop-style layer list; top row is the frontmost layer."""
+        current = select_item
+        if current is None:
+            selected = self.scene.selectedItems()
+            current = selected[0] if selected else None
+        self.layers.blockSignals(True)
+        self.layers.clear()
+        objects = [it for it in self.scene.items() if it.data(ROLE_KIND)]
+        objects.sort(key=lambda it: it.zValue(), reverse=True)
+        for item in objects:
+            name = item.data(ROLE_LAYER_NAME) or item.data(ROLE_KIND).title()
+            visible = item.isVisible()
+            label = name if visible else f"◌ {name} (oculta)"
+            row = QListWidgetItem(label)
+            row.setData(Qt.ItemDataRole.UserRole, item)
+            self.layers.addItem(row)
+            if item is current:
+                self.layers.setCurrentItem(row)
+        self.layers.blockSignals(False)
+        self.layer_visibility_btn.setText("Mostrar" if current and not current.isVisible() else "Ocultar")
+
+    def layer_selected(self, row):
+        if row < 0:
+            return
+        item = self.layers.item(row).data(Qt.ItemDataRole.UserRole)
+        if item and item.scene() is self.scene:
+            self.scene.clearSelection()
+            if item.isVisible():
+                item.setSelected(True)
+            self.inspector.set_item(item)
+
+    def move_layer(self, direction):
+        row = self.layers.currentRow()
+        target = row + direction
+        if row < 0 or target < 0 or target >= self.layers.count():
+            return
+        current = self.layers.item(row).data(Qt.ItemDataRole.UserRole)
+        neighbor = self.layers.item(target).data(Qt.ItemDataRole.UserRole)
+        # Swap stacking values. Larger Z is visually in front.
+        current_z, neighbor_z = current.zValue(), neighbor.zValue()
+        current.setZValue(neighbor_z)
+        neighbor.setZValue(current_z)
+        self.refresh_layers(current)
+        self.update_status()
+
+    def toggle_layer_visibility(self):
+        row = self.layers.currentRow()
+        if row < 0:
+            return
+        item = self.layers.item(row).data(Qt.ItemDataRole.UserRole)
+        item.setVisible(not item.isVisible())
+        if not item.isVisible():
+            item.setSelected(False)
+        self.refresh_layers(item)
+        self.update_status()
+
+    def rename_layer(self):
+        row = self.layers.currentRow()
+        if row < 0:
+            return
+        item = self.layers.item(row).data(Qt.ItemDataRole.UserRole)
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self, "Renomear camada", "Nome da camada:",
+                                        text=item.data(ROLE_LAYER_NAME) or item.data(ROLE_KIND).title())
+        if ok and name.strip():
+            item.setData(ROLE_LAYER_NAME, name.strip())
+            self.refresh_layers(item)
+
+    def update_status(self):
+        objs = self.scene.exportable_items()
+        blocks = compile_blocks(objs, self.limit)
+        sizes = " + ".join(str(b["size"]) for b in blocks)
+        msg = (f"Monitor: {self.scene.screen_w}×{self.scene.screen_h}  |  Objetos: {len(objs)}  |  "
+               f"Blocos Lua: {len(blocks)}  ({sizes} / {self.limit} caracteres)")
+        if any(b["oversize"] for b in blocks):
+            msg += "  |  ATENÇÃO: um objeto sozinho passa do limite"
+        outside = self.scene.out_of_bounds_count()
+        if outside:
+            msg += f"  |  Fora da área do monitor: {outside}"
+        self.statusBar().showMessage(msg)
+
+    def set_resolution(self, w, h, fit=True):
+        """Aplica a resolução em TODOS os pontos: cena (área real de desenho),
+        view (grade, fundo e área rolável) e combo. Retorna True se mudou."""
+        changed = (w, h) != (self.scene.screen_w, self.scene.screen_h)
+        self.scene.set_resolution(w, h)
+        self.view.set_screen_size(w, h)
+        text = format_resolution(w, h)
+        self.resolution.blockSignals(True)
+        if self.resolution.findText(text) < 0:
+            self.resolution.addItem(text)  # resolução personalizada vinda de um projeto
+        self.resolution.setCurrentText(text)
+        self.resolution.blockSignals(False)
+        if fit and changed:
+            self.view.fit_screen()
+        self.view.viewport().update()
+        return changed
+
+    def change_resolution(self, text):
+        try:
+            w, h = parse_resolution(text)
+        except ValueError as e:
+            self.statusBar().showMessage(str(e), 5000)
+            self.set_resolution(self.scene.screen_w, self.scene.screen_h, fit=False)
+            return
+        self.set_resolution(w, h)
+        self.update_status()
+        self.schedule_history()
+
+    def new_project(self):
+        self.scene.clear(); self.project_path=None; self.refresh_layers(); self.update_status()
+        self.history=[]; self.history_index=-1; self.capture_history(force=True)
+
+    def project_data(self):
+        return {"format":"storm-ui-studio","version":PROJECT_FORMAT_VERSION,
+                "resolution":format_resolution(self.scene.screen_w, self.scene.screen_h),
+                "width":self.scene.screen_w,"height":self.scene.screen_h,"block_limit":self.limit,
+                "objects":self.scene.exportable_items(include_hidden=True)}
+
+    def save_project(self):
+        path = self.project_path
+        if not path:
+            path,_ = QFileDialog.getSaveFileName(self,"Salvar projeto","","Storm UI Studio (*.suis)")
+        if not path: return
+        Path(path).write_text(json.dumps(self.project_data(),indent=2,ensure_ascii=False),encoding="utf-8")
+        self.project_path=path
+        self.statusBar().showMessage(f"Projeto salvo: {path}",5000)
+
+    def open_project(self):
+        path,_ = QFileDialog.getOpenFileName(self,"Abrir projeto","","Storm UI Studio (*.suis);;JSON (*.json)")
+        if not path: return
+        try:
+            data=json.loads(Path(path).read_text(encoding="utf-8"))
+            warnings=self.load_project_data(data)
+            self.project_path=path
+            self.history=[]; self.history_index=-1; self.capture_history(force=True)
+            if warnings:
+                QMessageBox.warning(self,"Projeto aberto com avisos","\n".join(warnings))
+        except Exception as e:
+            QMessageBox.critical(self,"Erro ao abrir projeto",str(e))
+
+    def load_project_data(self, data):
+        """Reconstrói cena, resolução e camadas a partir de um dicionário .suis.
+        Também é usado por desfazer/refazer. Retorna uma lista de avisos."""
+        warnings=[]
+        self.scene.clear()
+        w,h,source=resolution_from_project(data)
+        if source=="default" and ("resolution" in data or "width" in data):
+            warnings.append(f"Resolução inválida no projeto; usando {format_resolution(w,h)}.")
+        self.set_resolution(w,h)
+        self.set_limit(data.get("block_limit", DEFAULT_LIMIT))
+        for o in data.get("objects",[]):
+            kind=o["kind"]
+            item=self.scene.add_object(kind)
+            if item is None:
+                warnings.append(f"Objeto de tipo desconhecido ignorado: {kind!r}.")
+                continue
+            item.setPos(o.get("x",0),o.get("y",0))
+            item.setData(ROLE_LAYER_NAME, o.get("layer", kind.title()))
+            item.setZValue(float(o.get("z", 1)))
+            item.setVisible(bool(o.get("visible", True)))
+            c=QColor(o.get("color","#FFFFFF"))
+            item.setData(ROLE_COLOR, c.name().upper())
+            if kind in ("text","value"):
+                text=o.get("text","")
+                if kind=="value":
+                    try:  # projetos da v0.4 guardavam o texto de exemplo "0.0" no lugar do rótulo
+                        float(text); text="VALUE"
+                    except ValueError:
+                        pass
+                    item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
+                    item.setData(ROLE_EXTRA,merged_extra("value",o.get("extra")))
+                item.setPlainText(text)
+                item.setData(ROLE_TEXT,text)
+                item.setDefaultTextColor(c)
+                item.refresh()  # "font_size" de projetos antigos é ignorado: no jogo a fonte é fixa
+            elif kind in ("progress","gauge"):
+                item.setRect(0,0,o.get("w",64 if kind=="progress" else 48),o.get("h",16 if kind=="progress" else 48))
+                item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
+                item.setData(ROLE_EXTRA,merged_extra(kind,o.get("extra")))
+                stroke=o.get("stroke")
+                item.setData(ROLE_STROKE, QColor(stroke).name().upper() if stroke and kind=="progress" else None)
+                fill=o.get("fill")
+                item.setData(ROLE_FILL, QColor(fill).name().upper() if fill else None)
+            elif kind in ("rect","filled_rect","circle"):
+                item.setData(ROLE_KIND, "rect" if kind=="filled_rect" else kind)
+                stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
+                fill_value=o.get("fill")
+                if kind=="filled_rect" and not fill_value: fill_value=o.get("color","#1B3038")
+                item.setData(ROLE_STROKE, stroke.name().upper())
+                item.setData(ROLE_FILL, fill_value)
+                item.setRect(0,0,o.get("w",24),o.get("h",24))
+                item.setPen(QPen(stroke,1))
+                item.setBrush(QBrush(QColor(fill_value)) if fill_value else QBrush(Qt.BrushStyle.NoBrush))
+            elif kind=="line":
+                stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
+                item.setData(ROLE_STROKE, stroke.name().upper())
+                item.setLine(0,0,o.get("x2",40),o.get("y2",0))
+                item.setPen(QPen(stroke,1))
+        self.scene.clearSelection()
+        self.refresh_layers()
+        self.update_status()
+        return warnings
+
+    def export_lua(self):
+        path,_=QFileDialog.getSaveFileName(self,"Exportar Lua","display.lua","Lua (*.lua)")
+        if not path: return
+        paths, blocks = self.export_lua_to(path)
+        names = "\n".join(f"• {Path(p).name}  ({b['size']} caracteres)" for p, b in zip(paths, blocks))
+        extra = ""
+        if len(blocks) > 1:
+            extra = ("\n\nO projeto não coube em um bloco e foi dividido em blocos encadeados por vídeo. "
+                     "Veja o Guia de montagem para as ligações.")
+        if any(b["oversize"] for b in blocks):
+            extra += f"\n\nATENÇÃO: há um objeto que sozinho passa do limite de {self.limit} caracteres."
+        QMessageBox.information(self,"Exportação concluída",
+            f"{len(blocks)} arquivo(s) exportado(s):\n{names}{extra}")
+
+    def export_lua_to(self, path):
+        """Grava os blocos Lua. 1 bloco -> `path`; vários -> `<nome>_bloco1.lua`, `_bloco2.lua`..."""
+        blocks = compile_blocks(self.scene.exportable_items(), self.limit)
+        p = Path(path)
+        if len(blocks) == 1:
+            paths = [p]
+        else:
+            paths = [p.with_name(f"{p.stem}_bloco{i + 1}{p.suffix or '.lua'}") for i in range(len(blocks))]
+        for fp, b in zip(paths, blocks):
+            fp.write_text(b["code"], encoding="utf-8")
+        return [str(x) for x in paths], blocks
+
+    def show_wiring(self):
+        objects=self.scene.exportable_items()
+        blocks=compile_blocks(objects, self.limit)
+        QMessageBox.information(self,"Guia de montagem",wiring_guide(objects, blocks, self.limit))
+
+def main():
+    app=QApplication(sys.argv)
+    app.setStyle("Fusion")
+    w=MainWindow(); w.show()
+    QTimer.singleShot(0, w.view.fit_screen)  # só agora a view tem o tamanho real
+    sys.exit(app.exec())
+
+if __name__=="__main__":
+    main()

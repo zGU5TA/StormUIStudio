@@ -1,0 +1,116 @@
+# Changelog
+
+## 0.6.0 — Compilador de vários blocos Lua + Guia de montagem
+- **Divisão automática em blocos:** se o projeto passa do limite, o Lua é dividido em blocos encadeados por
+  vídeo (saída de vídeo -> entrada de vídeo). A divisão é por OBJETO (nunca por contagem de caracteres),
+  cada bloco leva os helpers (`pct`, `arc`) de que precisa e lê só os canais que usa. A ordem das camadas
+  é preservada (blocos = faixas contíguas); só o 1º bloco limpa a tela.
+- **Limite configurável** (botão "Limite por bloco": 4096 / 8192), salvo no projeto (`block_limit`).
+  Fontes divergem conforme a versão do jogo; confirme o valor do seu jogo.
+- **Exportar:** 1 bloco -> `display.lua`; vários -> `display_bloco1.lua`, `display_bloco2.lua`...
+- **Guia de montagem** completo: sensores -> canais Composite (fio lógico, não pino físico), mesmo
+  Composite em todos os blocos, cadeia de vídeo bloco a bloco até o monitor.
+- Barra de status mostra nº de blocos e tamanho de cada um; aviso se um único objeto passa do limite.
+- Testes: 139 (blocos encadeados executados em Lua == um bloco grande, chamada a chamada).
+- Limitações: objetos não são reordenados para agrupar canais; um objeto único maior que o limite não é dividido.
+
+## 0.5.1 — Tela pixelada igual ao jogo + atalho Delete
+- **Preview pixelado:** a área da tela agora mostra o monitor como o jogo: imagem w×h de pixels duros
+  (sem suavização), ampliada por vizinho mais próximo. A imagem vem das MESMAS chamadas `screen.*`
+  do Lua exportado (`preview.py` + `rasterizer.py`); a grade ficou translúcida por cima.
+  Fonte 4×5 própria (`pixelfont.py`), minúsculas exibidas como maiúsculas, círculos como polígonos.
+- **Delete** exclui os objetos selecionados (canvas ou lista de camadas; não interfere nos campos de
+  texto) e há o botão "Excluir"; Desfazer restaura.
+- Contorno de retângulo/barra: o Lua emite `drawRect(x, y, w-1, h-1)` para que o contorno ocupe
+  exatamente w×h pixels (convenção a validar no jogo).
+- `docs/calibracao/calibration.lua` + LEIA-ME: script para calibrar no jogo as convenções assumidas
+  (drawRect, círculos, glifos). Pixel idêntico não é garantido enquanto não for calibrado.
+- Testes: 128 (editor × Lua executado, pixel a pixel, para barra e medidor; Delete; pixelado).
+- Nota: a v0.4.1 não tem Barra/Medidor — eles existem desde a 0.5.0.
+
+## 0.5.0 — Texto fiel ao jogo e componentes inteligentes
+**Texto**
+- Texto e valor de sensor usam a métrica real do jogo: fonte fixa, 5×5 px por caractere, sem margem
+  interna (antes: Arial redimensionável, ~4 px deslocado do que o Lua desenha).
+- Texto não tem mais alças de redimensionamento (no jogo não existe tamanho de fonte); `font_size`
+  deixou de ser salvo/exportado e é ignorado em projetos antigos.
+- "Valor de sensor" mostra `RÓTULO: 0.0` (casas decimais e sufixo configuráveis no painel), exatamente
+  o texto que o Lua desenha. Projetos da v0.4 cujo texto era o exemplo "0.0" passam a usar o rótulo "VALUE".
+- Corrigido: a exportação Lua não definia a cor de texto/valor (herdava a cor do objeto anterior).
+
+**Componentes**
+- **Barra de progresso:** horizontal/vertical; canal Composite, mínimo, máximo, pré-visualização,
+  cor da barra, fundo (opcional) e borda.
+- **Medidor circular:** arco de 270°; canal, mínimo, máximo, pré-visualização, espessura, cor do arco e
+  trilho (opcional).
+- Ambos redimensionam com alças e encaixe de 8 px, entram na lista de camadas ("Barra de progresso",
+  "Medidor circular"), são salvos/abertos, entram no desfazer/refazer e no Guia de Montagem (canais).
+- Painel de propriedades passa a mostrar só os campos do tipo selecionado.
+- Lua: `pct()` limita o valor a 0–100% (min == max não quebra); o arco usa `drawTriangleF`;
+  helpers só são emitidos quando usados.
+
+**Infra**
+- Gerador de Lua extraído para `lua_gen.py` (sem Qt); tipos/extras em `components.py`.
+- Formato de projeto v4 (adiciona componentes; v2/v3 continuam abrindo).
+- Testes: 108 (inclui execução do Lua em interpretador e comparação editor × Lua).
+
+## 0.4.1 — Correções de encaixe, resolução e redimensionamento
+Etapa de correção; nenhuma funcionalidade nova de componentes.
+
+**Encaixe em grade**
+- Encaixe de **8 px** (antes 1 px), aplicado **durante** o arraste, não só ao soltar.
+- Funciona também no redimensionamento: só as bordas arrastadas encaixam; o canto oposto não se move.
+- Desligado = posicionamento livre (sem arredondar).
+- Um simples clique não desloca mais o objeto. Seleção múltipla mantém as posições relativas.
+- Texto: o encaixe vale para a posição; o "tamanho" (fonte) fica em pontos inteiros.
+- Novos objetos nascem alinhados à grade quando o encaixe está ligado.
+
+**Resolução**
+- A grade acompanha a resolução (antes era fixa em 288×160).
+- A área de desenho é exatamente W×H: fundo preto (igual ao `drawClear` exportado), borda, e o que
+  fica fora do monitor aparece escurecido. A barra de status avisa quantos objetos ficaram fora.
+- **Abrir projeto e desfazer/refazer agora restauram a resolução** (antes só o texto do combo mudava).
+- Projetos guardam `width`/`height` (formato v3); projetos antigos (v2, só texto) abrem normalmente;
+  resolução inválida cai em 288×160 com aviso.
+- Zoom ajustado automaticamente ao trocar de resolução; atalho **Ctrl+0** / botão "Ajustar zoom".
+
+**Redimensionamento / rastros**
+- Corrigido: arrastar alça de topo/esquerda deslocava o desenho do objeto sem mudar `pos`, e a
+  exportação Lua/salvamento perdiam esse deslocamento. A geometria agora é sempre normalizada.
+- Redimensionar texto mantém fixo o canto oposto à alça.
+- Alças e contorno usam a geometria real (sem a folga da caneta); atualização por `update()` com
+  `FullViewportUpdate` e sem cache, eliminando áreas não repintadas.
+
+**Outras correções encontradas**
+- X/Y do painel de propriedades não atualizavam após arrastar (editar só X reaplicava um Y velho).
+- Desfazer/refazer zerava o caminho do projeto (o próximo Salvar pedia "Salvar como").
+- Abrir projeto com tipo de objeto desconhecido podia selecionar o objeto errado.
+
+**Infra**
+- Lógica pura em `storm_ui_studio/geometry.py` + testes em `tests/` (pytest).
+- `docs/STORMWORKS_NOTES.md`: pesquisa sobre o Lua do Stormworks para o compilador.
+- `build_windows.bat`: adicionado `--paths storm_ui_studio`.
+
+## 0.4 — Aparência e produtividade
+- Corrigido repaint fantasma durante edição no canvas.
+- Cor independente para borda e preenchimento em retângulos e círculos.
+- Ferramenta única de retângulo, com compatibilidade para projetos antigos.
+- Zoom com roda do mouse, encaixe em grade opcional e histórico de desfazer/refazer.
+- Salvamento de camadas ocultas no projeto.
+
+## 0.3 — Redimensionamento visual
+- Alças de canto no canvas para redimensionar retângulos e círculos.
+- Redimensionamento de texto e valores ajustando o tamanho da fonte.
+- Atualização da seleção e do contorno de edição no canvas.
+
+## 0.2 — Sistema de camadas
+- Painel de camadas com seleção sincronizada com o canvas.
+- Reordenação de camadas para controlar frente/trás.
+- Ocultar/mostrar e renomear camadas.
+- Persistência da ordem, nome e visibilidade no projeto `.suis`.
+- Exportação Lua respeitando a ordem visual.
+
+## 0.1 — primeira base executável
+- Editor desktop PySide6.
+- Objetos gráficos básicos e valores de Composite.
+- Salvar/abrir projeto e exportar Lua inicial.
