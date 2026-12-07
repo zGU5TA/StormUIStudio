@@ -10,6 +10,7 @@ from geometry import (  # noqa: E402
     GRID_SIZE, snap_value, snap_point, snap_drag_delta, resize_rect,
     format_resolution,
     parse_resolution, resolution_from_project, fit_zoom,
+    initial_object_bounds,
 )
 
 
@@ -159,3 +160,29 @@ def test_fit_zoom_integer_and_limits():
     # view menor que o monitor: zoom fracionário (268/288), nunca abaixo do piso
     assert fit_zoom(300, 200, 288, 160) == pytest.approx(268 / 288)
     assert fit_zoom(60, 60, 288, 160) == 0.35
+
+
+# ---------------------------------------------------- colocação inicial
+@pytest.mark.parametrize("dw,dh,sw,sh,square", [
+    (24, 24, 32, 32, True),     # círculo em 32×32
+    (48, 24, 32, 32, False),    # retângulo maior que 32×32
+    (48, 48, 32, 32, True),     # medidor maior que 32×32
+    (64, 16, 32, 64, False),    # barra maior que largura 32×64
+    (48, 48, 32, 64, True),     # medidor quadrado em 32×64
+    (40, 0, 32, 32, False),     # linha maior que 32×32
+    (24, 24, 288, 160, True),   # monitor padrão
+])
+@pytest.mark.parametrize("snap", [True, False])
+def test_initial_object_bounds_always_fits_inside_monitor(dw, dh, sw, sh, square, snap):
+    x, y, w, h = initial_object_bounds(dw, dh, sw, sh, snap=snap, square=square)
+    assert 0 <= x and x + w <= sw
+    assert 0 <= y and y + h <= sh
+    if square and w > 0 and h > 0:
+        assert w == h
+    if snap:
+        assert x % GRID_SIZE == 0 and y % GRID_SIZE == 0
+
+
+def test_initial_object_bounds_wider_than_screen_starts_at_zero():
+    x, y, w, h = initial_object_bounds(50, 5, 32, 32, snap=True)
+    assert x == 0 and 0 <= y and y + h <= 32

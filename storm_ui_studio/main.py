@@ -2,10 +2,10 @@ import sys, json, math
 from pathlib import Path
 from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, QTimer
 from PySide6.QtGui import (QAction, QColor, QBrush, QPen, QFont, QPainter, QPainterPath, QImage,
-                           QKeySequence, QShortcut)
+                           QKeySequence, QShortcut, QPixmap, QIcon)
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QPushButton, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
+    QPushButton, QToolButton, QButtonGroup, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
     QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QDockWidget,
     QLineEdit, QSpinBox, QComboBox, QColorDialog, QFileDialog, QMessageBox,
     QLabel, QToolBar, QStatusBar, QGroupBox, QDoubleSpinBox, QListWidget, QListWidgetItem, QAbstractItemView
@@ -14,11 +14,12 @@ from PySide6.QtWidgets import (
 try:  # execução como pacote (python -m storm_ui_studio.main)
     from storm_ui_studio.geometry import (
         GRID_SIZE, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
-        format_resolution, parse_resolution, resolution_from_project, fit_zoom)
+        format_resolution, parse_resolution, resolution_from_project, fit_zoom,
+        initial_object_bounds)
     from storm_ui_studio.components import (
-        CHANNEL_KINDS, RESIZABLE_KINDS, DEFAULT_COLOR, DEFAULT_TRACK, GAUGE_START_DEG,
-        GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra, fraction,
-        value_label, text_size)
+        CHANNEL_KINDS, RESIZABLE_KINDS, VALUE_ALIGNS, DEFAULT_COLOR, DEFAULT_TRACK,
+        GAUGE_START_DEG, GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra,
+        fraction, value_label, text_size)
     from storm_ui_studio.lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from storm_ui_studio.guide import wiring_guide
     from storm_ui_studio.preview import draw_calls
@@ -26,18 +27,19 @@ try:  # execução como pacote (python -m storm_ui_studio.main)
 except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyInstaller
     from geometry import (
         GRID_SIZE, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
-        format_resolution, parse_resolution, resolution_from_project, fit_zoom)
+        format_resolution, parse_resolution, resolution_from_project, fit_zoom,
+        initial_object_bounds)
     from components import (
-        CHANNEL_KINDS, RESIZABLE_KINDS, DEFAULT_COLOR, DEFAULT_TRACK, GAUGE_START_DEG,
-        GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra, fraction,
-        value_label, text_size)
+        CHANNEL_KINDS, RESIZABLE_KINDS, VALUE_ALIGNS, DEFAULT_COLOR, DEFAULT_TRACK,
+        GAUGE_START_DEG, GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra,
+        fraction, value_label, text_size)
     from lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from guide import wiring_guide
     from preview import draw_calls
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -129,6 +131,7 @@ class EditorScene(QGraphicsScene):
         self.screen_w, self.screen_h = DEFAULT_RESOLUTION
         self.setSceneRect(0, 0, self.screen_w, self.screen_h)
         self.grid_enabled = True
+        self.snap_enabled = True
 
     def set_resolution(self, w, h):
         self.screen_w, self.screen_h = int(w), int(h)
@@ -166,23 +169,29 @@ class EditorScene(QGraphicsScene):
             local = item.boundingRect()
         return item.mapRectToScene(local)
 
+    @staticmethod
+    def _rect_inside(outer, inner):
+        # QRectF.contains() devolve False para retângulos de largura/altura 0 (linhas H/V).
+        return (inner.left() >= outer.left() and inner.right() <= outer.right()
+                and inner.top() >= outer.top() and inner.bottom() <= outer.bottom())
+
     def out_of_bounds_count(self):
         screen = QRectF(0, 0, self.screen_w, self.screen_h)
         return sum(1 for it in self.items()
-                   if it.data(ROLE_KIND) and not screen.contains(self.item_geometry_rect(it)))
+                   if it.data(ROLE_KIND) and not self._rect_inside(screen, self.item_geometry_rect(it)))
 
-    def add_object(self, kind):
+    def add_object(self, kind, snap=None):
+        if snap is None:
+            snap = self.snap_enabled
         if kind == "text":
             item = GameTextItem("TEXT")
             item.setDefaultTextColor(QColor("#EAF2F5"))
-            item.setPos(16, 8)
             item.setData(ROLE_KIND, "text")
             item.setData(ROLE_TEXT, "TEXT")
             item.setData(ROLE_COLOR, "#EAF2F5")
         elif kind == "value":
             item = GameTextItem("VALUE")
             item.setDefaultTextColor(QColor("#69D9F4"))
-            item.setPos(16, 24)
             item.setData(ROLE_KIND, "value")
             item.setData(ROLE_TEXT, "VALUE")
             item.setData(ROLE_COLOR, "#69D9F4")
@@ -191,7 +200,6 @@ class EditorScene(QGraphicsScene):
         elif kind == "progress":
             item = ProgressItem(0, 0, 64, 16)
             item.setPen(QPen(Qt.PenStyle.NoPen))
-            item.setPos(16, 40)
             item.setData(ROLE_KIND, "progress")
             item.setData(ROLE_COLOR, DEFAULT_COLOR)
             item.setData(ROLE_STROKE, DEFAULT_COLOR)
@@ -201,7 +209,6 @@ class EditorScene(QGraphicsScene):
         elif kind == "gauge":
             item = GaugeItem(0, 0, 48, 48)
             item.setPen(QPen(Qt.PenStyle.NoPen))
-            item.setPos(104, 40)
             item.setData(ROLE_KIND, "gauge")
             item.setData(ROLE_COLOR, DEFAULT_COLOR)
             item.setData(ROLE_STROKE, None)
@@ -212,7 +219,6 @@ class EditorScene(QGraphicsScene):
             item = RectItem(0, 0, 48, 24)
             item.setBrush(QBrush(QColor(0,0,0,0)))
             item.setPen(QPen(QColor("#69D9F4"), 1))
-            item.setPos(20, 20)
             item.setData(ROLE_KIND, "rect")
             item.setData(ROLE_COLOR, "#69D9F4")
         elif kind == "filled_rect":
@@ -220,20 +226,17 @@ class EditorScene(QGraphicsScene):
             item = RectItem(0, 0, 48, 24)
             item.setBrush(QBrush(QColor(0,0,0,0)))
             item.setPen(QPen(QColor("#69D9F4"), 1))
-            item.setPos(20, 20)
             item.setData(ROLE_KIND, "rect")
             item.setData(ROLE_COLOR, "#69D9F4")
         elif kind == "circle":
             item = CircleItem(0, 0, 24, 24)
             item.setBrush(QBrush(QColor(0,0,0,0)))
             item.setPen(QPen(QColor("#69D9F4"), 1))
-            item.setPos(30, 30)
             item.setData(ROLE_KIND, "circle")
             item.setData(ROLE_COLOR, "#69D9F4")
         elif kind == "line":
             item = LineItem(0, 0, 40, 0)
             item.setPen(QPen(QColor("#69D9F4"), 1))
-            item.setPos(20, 20)
             item.setData(ROLE_KIND, "line")
             item.setData(ROLE_COLOR, "#69D9F4")
         else:
@@ -253,10 +256,32 @@ class EditorScene(QGraphicsScene):
         elif item.data(ROLE_KIND) == "line":
             item.setData(ROLE_STROKE, "#69D9F4")
             item.setData(ROLE_FILL, None)
+        self._place_initial(item, snap)
         self.addItem(item)
         self.clearSelection()
         item.setSelected(True)
         return item
+
+    def _place_initial(self, item, snap):
+        kind = item.data(ROLE_KIND)
+        if kind in ("rect", "circle", "progress", "gauge"):
+            r = item.rect()
+            x, y, w, h = initial_object_bounds(
+                r.width(), r.height(), self.screen_w, self.screen_h,
+                snap=snap, square=(kind in ("circle", "gauge")))
+            item.setRect(0, 0, w, h)
+            item.setPos(x, y)
+        elif kind == "line":
+            l = item.line()
+            x, y, w, _ = initial_object_bounds(
+                l.x2(), 0, self.screen_w, self.screen_h, snap=snap)
+            item.setLine(0, 0, w, 0)
+            item.setPos(x, y)
+        else:
+            r = item.boundingRect()
+            x, y, _, _ = initial_object_bounds(
+                r.width(), r.height(), self.screen_w, self.screen_h, snap=snap)
+            item.setPos(x, y)
 
     def exportable_items(self, include_hidden=False):
         result = []
@@ -554,6 +579,19 @@ class CanvasView(QGraphicsView):
         self._dragging = False
         self.viewport().update()
 
+def _make_align_icon(align, color):
+    pm = QPixmap(16, 16)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setPen(QPen(color, 1.5))
+    for i, w in enumerate((12, 7, 12, 9)):
+        y = 3 + i * 3
+        x0 = 2 if align == "left" else (8 - w / 2 if align == "center" else 14 - w)
+        p.drawLine(QLineF(x0, y, x0 + w, y))
+    p.end()
+    return QIcon(pm)
+
+
 class Inspector(QWidget):
     LABELS = {  # rótulos dos botões de cor conforme o tipo de objeto
         "text": ("Cor do texto", None, None),
@@ -574,6 +612,7 @@ class Inspector(QWidget):
         self.x = QDoubleSpinBox(); self.x.setRange(-1000,1000); self.x.setDecimals(1)
         self.y = QDoubleSpinBox(); self.y.setRange(-1000,1000); self.y.setDecimals(1)
         self.text = QLineEdit()
+        self.separator = QLineEdit()
         self.channel = QSpinBox(); self.channel.setRange(1,32)
         self.vmin = QDoubleSpinBox(); self.vmax = QDoubleSpinBox(); self.preview = QDoubleSpinBox()
         for w in (self.vmin, self.vmax, self.preview):
@@ -582,8 +621,37 @@ class Inspector(QWidget):
         self.orientation.addItem("Horizontal", "horizontal")
         self.orientation.addItem("Vertical", "vertical")
         self.thickness = QDoubleSpinBox(); self.thickness.setRange(1, 64); self.thickness.setDecimals(1)
+        self.digits = QSpinBox(); self.digits.setRange(0, 12); self.digits.setSpecialValueText("Auto")
         self.decimals = QSpinBox(); self.decimals.setRange(0, 6)
         self.suffix = QLineEdit()
+        self.align_widget = QWidget()
+        align_layout = QHBoxLayout(self.align_widget)
+        align_layout.setContentsMargins(0, 0, 0, 0)
+        align_layout.setSpacing(4)
+        self.align_group = QButtonGroup(self.align_widget)
+        self.align_group.setExclusive(True)
+        self.align_buttons = {}
+        icon_color = self.palette().color(self.foregroundRole())
+        align_tips = {
+            "left": "Esquerda (amplia para a direita)",
+            "center": "Centralizado (permanece centralizado)",
+            "right": "Direita (amplia para a esquerda)",
+        }
+        for key in VALUE_ALIGNS:
+            btn = QToolButton(self.align_widget)
+            btn.setCheckable(True)
+            btn.setIcon(_make_align_icon(key, icon_color))
+            btn.setToolTip(align_tips[key])
+            btn.setFixedSize(30, 24)
+            btn.setStyleSheet(
+                "QToolButton { border: 1px solid palette(mid); border-radius: 4px; }"
+                "QToolButton:checked { background: rgba(105, 217, 244, 70); border-color: #69D9F4; }"
+            )
+            self.align_group.addButton(btn)
+            self.align_buttons[key] = btn
+            align_layout.addWidget(btn)
+        align_layout.addStretch()
+        self.align_buttons["left"].setChecked(True)
         self.color_btn = QPushButton("Cor")
         self.stroke_btn = QPushButton("Cor da borda")
         self.fill_btn = QPushButton("Escolher preenchimento")
@@ -595,32 +663,40 @@ class Inspector(QWidget):
         self.form.addRow(self.name)
         self.form.addRow("X", self.x); self.form.addRow("Y", self.y)
         self.form.addRow("Texto", self.text)
+        self.form.addRow("Separador", self.separator)
         self.form.addRow("Canal Composite (número)", self.channel)
         self.form.addRow("Valor mínimo", self.vmin)
         self.form.addRow("Valor máximo", self.vmax)
         self.form.addRow("Pré-visualização", self.preview)
         self.form.addRow("Sentido", self.orientation)
         self.form.addRow("Espessura do arco", self.thickness)
+        self.form.addRow("Dígitos inteiros", self.digits)
         self.form.addRow("Casas decimais", self.decimals)
         self.form.addRow("Sufixo", self.suffix)
+        self.form.addRow("Alinhamento", self.align_widget)
         self.form.addRow("Cor", self.color_btn)
         self.form.addRow("Borda", self.stroke_btn)
         self.form.addRow("Preenchimento", self.fill_btn)
         self.form.addRow("", self.fill_clear_btn)
-        self._optional = [self.text, self.channel, self.vmin, self.vmax, self.preview, self.orientation,
-                          self.thickness, self.decimals, self.suffix, self.color_btn, self.stroke_btn,
-                          self.fill_btn, self.fill_clear_btn]
-        self._inputs = [self.x, self.y, self.text, self.channel, self.vmin, self.vmax, self.preview,
-                        self.orientation, self.thickness, self.decimals, self.suffix]
+        self._optional = [self.text, self.separator, self.channel, self.vmin, self.vmax, self.preview,
+                          self.orientation, self.thickness, self.digits, self.decimals, self.suffix,
+                          self.align_widget, self.color_btn, self.stroke_btn, self.fill_btn, self.fill_clear_btn]
+        self._inputs = [self.x, self.y, self.text, self.separator, self.channel, self.vmin, self.vmax,
+                        self.preview, self.orientation, self.thickness, self.digits, self.decimals,
+                        self.suffix, self.align_group]
         for w in (self.x, self.y, self.channel, self.vmin, self.vmax, self.preview,
-                  self.thickness, self.decimals):
+                  self.thickness, self.digits, self.decimals):
             w.valueChanged.connect(self.apply)
         self.orientation.currentIndexChanged.connect(self.apply)
-        self.text.editingFinished.connect(self.apply)
-        self.suffix.editingFinished.connect(self.apply)
+        self.align_group.buttonClicked.connect(self.apply)
+        self.text.textChanged.connect(self.apply)
+        self.separator.textChanged.connect(self.apply)
+        self.suffix.textChanged.connect(self.apply)
         self.vmin.setToolTip("Valor do canal que corresponde a 0%")
         self.vmax.setToolTip("Valor do canal que corresponde a 100%")
         self.preview.setToolTip("Valor usado só para desenhar no editor; não vai para o Lua")
+        self.separator.setToolTip("Texto entre o rótulo e o número (ignorado se o rótulo estiver vazio)")
+        self.digits.setToolTip("Mínimo de dígitos inteiros com zeros à esquerda (Auto = sem zeros extras)")
         self._show_rows(None)
 
     def _row_label(self, widget, text):
@@ -628,10 +704,21 @@ class Inspector(QWidget):
         if label is not None:
             label.setText(text)
 
+    def _current_align(self):
+        for key, btn in self.align_buttons.items():
+            if btn.isChecked():
+                return key
+        return "left"
+
+    def _set_align_ui(self, align):
+        key = align if align in self.align_buttons else "left"
+        self.align_buttons[key].setChecked(True)
+
     def _show_rows(self, kind):
         visible = {
             "text": {self.text, self.color_btn},
-            "value": {self.text, self.channel, self.decimals, self.suffix, self.color_btn},
+            "value": {self.text, self.separator, self.channel, self.digits, self.decimals,
+                      self.suffix, self.preview, self.align_widget, self.color_btn},
             "rect": {self.stroke_btn, self.fill_btn, self.fill_clear_btn},
             "circle": {self.stroke_btn, self.fill_btn, self.fill_clear_btn},
             "line": {self.stroke_btn},
@@ -673,7 +760,12 @@ class Inspector(QWidget):
                 self.thickness.setValue(ex["thickness"])
         if kind == "value":
             ex = merged_extra(kind, item.data(ROLE_EXTRA))
-            self.decimals.setValue(int(ex["decimals"])); self.suffix.setText(ex["suffix"])
+            self.separator.setText(ex["separator"])
+            self.digits.setValue(int(ex["digits"]))
+            self.decimals.setValue(int(ex["decimals"]))
+            self.suffix.setText(ex["suffix"])
+            self.preview.setValue(ex["preview"])
+            self._set_align_ui(ex["align"])
         for w in self._inputs:
             w.blockSignals(False)
         self.current = item
@@ -762,14 +854,21 @@ class Inspector(QWidget):
         if not item:
             return
         kind = item.data(ROLE_KIND)
-        item.setPos(self.x.value(), self.y.value())
+        old_w = text_size(item.display_text())[0] if kind == "value" else 0
+        old_x = self.x.value()
+        item.setPos(old_x, self.y.value())
         if kind in ("text", "value"):
             item.setPlainText(self.text.text())
         if kind in CHANNEL_KINDS:
             item.setData(ROLE_CHANNEL, self.channel.value())
         if kind == "value":
             ex = merged_extra(kind, item.data(ROLE_EXTRA))
-            ex["decimals"] = self.decimals.value(); ex["suffix"] = self.suffix.text()
+            ex["separator"] = self.separator.text()
+            ex["digits"] = self.digits.value()
+            ex["decimals"] = self.decimals.value()
+            ex["suffix"] = self.suffix.text()
+            ex["preview"] = self.preview.value()
+            ex["align"] = self._current_align()
             item.setData(ROLE_EXTRA, ex)
         elif kind in ("progress", "gauge"):
             ex = merged_extra(kind, item.data(ROLE_EXTRA))
@@ -781,6 +880,21 @@ class Inspector(QWidget):
             item.setData(ROLE_EXTRA, ex)
         if isinstance(item, GameTextItem):
             item.refresh()
+        if kind == "value":
+            new_w = text_size(item.display_text())[0]
+            if new_w != old_w:
+                align = ex["align"]
+                if align == "center":
+                    new_x = round(old_x + (old_w - new_w) / 2.0, 2)
+                elif align == "right":
+                    new_x = round(old_x + (old_w - new_w), 2)
+                else:
+                    new_x = old_x
+                if new_x != old_x:
+                    item.setPos(new_x, self.y.value())
+                    self.x.blockSignals(True)
+                    self.x.setValue(new_x)
+                    self.x.blockSignals(False)
         item.update()
         self.changed()
 
@@ -921,13 +1035,11 @@ class MainWindow(QMainWindow):
     def toggle_snap(self, checked):
         self.snap_enabled = checked
         self.view.snap_enabled = checked
+        self.scene.snap_enabled = checked
         self.snap_action.setText(f"Encaixe: ligado ({GRID_SIZE} px)" if checked else "Encaixe: desligado")
 
     def add_tool(self, kind):
-        item = self.scene.add_object(kind)
-        if item is not None and self.snap_enabled:
-            x, y = snap_point(item.pos().x(), item.pos().y(), True)
-            item.setPos(x, y)
+        self.scene.add_object(kind, snap=self.snap_enabled)
 
     def schedule_history(self):
         if not self._history_restoring:
@@ -1135,10 +1247,11 @@ class MainWindow(QMainWindow):
             if kind in ("text","value"):
                 text=o.get("text","")
                 if kind=="value":
-                    try:  # projetos da v0.4 guardavam o texto de exemplo "0.0" no lugar do rótulo
-                        float(text); text="VALUE"
-                    except ValueError:
-                        pass
+                    if data.get("version", 2) <= 2:
+                        try:  # projetos da v0.4 guardavam o texto de exemplo "0.0" no lugar do rótulo
+                            float(text); text="VALUE"
+                        except ValueError:
+                            pass
                     item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
                     item.setData(ROLE_EXTRA,merged_extra("value",o.get("extra")))
                 item.setPlainText(text)

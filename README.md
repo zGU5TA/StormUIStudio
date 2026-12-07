@@ -1,4 +1,4 @@
-# Storm UI Studio — v0.6.0
+# Storm UI Studio — v0.7.0
 
 Editor visual desktop para criar interfaces dos monitores do **Stormworks: Build and Rescue** e
 exportar o Lua correspondente, sem precisar escrever código.
@@ -27,8 +27,12 @@ Dê dois cliques em `build_windows.bat` (Python no PATH). O resultado fica em
     trilho; espessura configurável.
   - "Pré-visualização" define o valor mostrado no editor (não vai para o Lua).
 - **Texto fiel ao jogo:** fonte fixa (célula de 5×5 px por caractere), sem redimensionar e sem margem
-  interna; a posição do objeto é exatamente o (x, y) do `screen.drawText`. "Valor de sensor" mostra o
-  texto exato que o Lua desenha (`RÓTULO: 0.0`).
+  interna; a posição do objeto é exatamente o (x, y) do `screen.drawText`. "Valor de sensor" permite
+  personalizar rótulo, separador (omitido quando o rótulo fica em branco), dígitos inteiros (zeros à
+  esquerda), casas decimais, sufixo, pré-visualização no editor e alinhamento (esquerda, centralizado ou
+  direita).
+- Novos objetos nascem centralizados dentro da resolução atual do monitor (ajustando o tamanho padrão
+  quando o monitor é menor que o objeto).
 - Camadas: ordem, ocultar/mostrar, renomear.
 - Redimensionamento por alças; cores independentes de borda e preenchimento.
 - **Encaixe em grade de 8 px** (ligado por padrão; desligado = posição livre), na movimentação e no
@@ -87,3 +91,10 @@ seleção. Para calibrar o preview com o jogo veja `docs/calibracao/LEIA-ME.md`.
 ## v0.6.0 — Vários blocos Lua
 Projetos grandes são divididos em blocos Lua encadeados por vídeo; "Guia de montagem" explica as ligações.
 O limite por bloco (4096/8192) é configurável na barra de ferramentas.
+
+
+## v0.7.0 — Colocação adaptada ao monitor e Valor de sensor completo
+Novos objetos nascem centralizados e ajustados ao tamanho do monitor atual (evitando aparecer fora em
+telas pequenas como 32×32). "Valor de sensor" ganhou separador configurável (sem `: ` sobrando com
+rótulo vazio), dígitos mínimos com zeros à esquerda, valor de pré-visualização e alinhamento (esquerda,
+centralizado ou direita).

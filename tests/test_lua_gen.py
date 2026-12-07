@@ -77,6 +77,22 @@ def test_value_preview_text_matches_lua_output_with_zero():
     assert calls_named(calls, "drawText")[0][3] == value_label("RPM", obj["extra"])
 
 
+def test_value_custom_separator_digits_and_alignment_in_lua():
+    objs = [
+        {"kind": "value", "x": 10, "y": 0, "text": "", "color": "#FFFFFF", "channel": 1,
+         "extra": {"decimals": 0, "digits": 3, "separator": ": ", "suffix": "", "align": "left", "preview": 5}},
+        {"kind": "value", "x": 20, "y": 8, "text": "SPD", "color": "#FFFFFF", "channel": 2,
+         "extra": {"decimals": 0, "digits": 0, "separator": " ", "suffix": "", "align": "center", "preview": 99}},
+        {"kind": "value", "x": 30, "y": 16, "text": "", "color": "#FFFFFF", "channel": 2,
+         "extra": {"decimals": 0, "digits": 0, "separator": ": ", "suffix": "", "align": "right", "preview": 99}},
+    ]
+    calls, _ = run_lua(compile_lua(objs)[0], {1: 5, 2: 100})
+    texts = calls_named(calls, "drawText")
+    assert texts[0] == ["drawText", 10, 0, "005"]
+    assert texts[1][3] == "SPD 100"
+    assert texts[2] == ["drawText", 25, 16, "100"]
+
+
 def test_text_size_matches_game_cell():
     assert text_size("ABCD") == (20, 5) and text_size("") == (5, 5)
 

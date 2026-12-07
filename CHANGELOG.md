@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0 — Colocação adaptada ao monitor e Valor de sensor personalizável
+- **Colocação inicial:** novos objetos agora são centralizados dentro da resolução atual do monitor e
+  têm o tamanho padrão ajustado quando o monitor é menor que o objeto (ex.: círculo/medidor/barra em
+  32×32), evitando nascer fora da área visível.
+- **Valor de sensor completo:**
+  - **Separador configurável** (padrão `": "`); quando o rótulo fica em branco, nenhum `": "` é exibido.
+  - **Dígitos inteiros** (`Auto` ou `1–12` com zeros à esquerda, ex.: `005`, `099`, `100`), além das
+    casas decimais.
+  - **Pré-visualização** configurável no editor (sem ir para o Lua), para testar valores como `99` e `100`.
+  - **Alinhamento** (`Esquerda`, `Centralizado`, `Direita`) tanto no editor quanto no Lua gerado
+    (`screen.drawText` desloca conforme `#s` em tempo de execução).
+- **Compatibilidade:** projetos v2–v4 continuam abrindo normalmente; a migração do texto `"0.0"` de v0.4
+  agora só roda em projetos `version <= 2` para não sobrescrever rótulos numéricos/vazios atuais.
+
 ## 0.6.0 — Compilador de vários blocos Lua + Guia de montagem
 - **Divisão automática em blocos:** se o projeto passa do limite, o Lua é dividido em blocos encadeados por
   vídeo (saída de vídeo -> entrada de vídeo). A divisão é por OBJETO (nunca por contagem de caracteres),

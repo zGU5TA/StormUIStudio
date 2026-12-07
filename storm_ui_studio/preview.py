@@ -7,12 +7,14 @@ pré-visualização não pode divergir do código exportado.
 import math
 
 try:
-    from storm_ui_studio.components import (CHANNEL_KINDS, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
-                                            GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction)
+    from storm_ui_studio.components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
+                                            GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction,
+                                            format_value_text, value_label)
     from storm_ui_studio.lua_gen import lua_num, rgb, channel_of
 except ImportError:
-    from components import (CHANNEL_KINDS, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
-                            GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction)
+    from components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
+                            GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction,
+                            format_value_text, value_label)
     from lua_gen import lua_num, rgb, channel_of
 
 
@@ -54,9 +56,22 @@ def draw_calls(objects, inputs=None):
             calls += [_color(o.get("color")), ["drawText", x, y, str(o.get("text", "")).replace("\n", " ")]]
         elif k == "value":
             ex = merged_extra("value", o.get("extra"))
-            v = float(inputs.get(ch, 0)) if inputs is not None else 0.0
-            text = str(o.get("text", "VALUE")) + ": " + ("%.*f" % (max(0, int(ex["decimals"])), v)) + ex["suffix"]
-            calls += [_color(o.get("color")), ["drawText", x, y, text.replace("\n", " ")]]
+            label = o["text"] if o.get("text") is not None else "VALUE"
+            v = float(inputs.get(ch, 0)) if inputs is not None else ex["preview"]
+            text = format_value_text(label, ex, v).replace("\n", " ").replace("\r", " ")
+            align = ex["align"]
+            if align == "left":
+                draw_x = x
+            else:
+                ref_text = value_label(label, ex).replace("\n", " ").replace("\r", " ")
+                ref_w = len(ref_text) * CHAR_W
+                if align == "center":
+                    cx = _n(float(o["x"]) + ref_w / 2.0)
+                    draw_x = math.floor(cx - len(text) * (CHAR_W / 2.0) + 0.5)
+                else:
+                    rx = _n(float(o["x"]) + ref_w)
+                    draw_x = rx - len(text) * CHAR_W
+            calls += [_color(o.get("color")), ["drawText", draw_x, y, text]]
         elif k in ("rect", "circle"):
             w, h = float(o.get("w", 20)), float(o.get("h", 20))
             stroke = o.get("stroke") or o.get("color")

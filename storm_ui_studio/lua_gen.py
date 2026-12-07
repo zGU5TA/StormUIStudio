@@ -5,8 +5,9 @@ Regras do Stormworks respeitadas:
 * input.* só em onTick; screen.* só em onDraw (valores passam por `values`).
 * Apenas bibliotecas disponíveis no jogo (math, string, ...).
 """
-from components import (CHANNEL_KINDS, GAUGE_START_DEG, GAUGE_SWEEP_DEG, GAUGE_SEGMENTS,
-                        RECT_OUTLINE_EXTRA, merged_extra)
+from components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG, GAUGE_SEGMENTS,
+                        RECT_OUTLINE_EXTRA, merged_extra, value_label, value_number_format,
+                        value_prefix)
 import math
 
 DEFAULT_LIMIT = 8192
@@ -122,12 +123,28 @@ def _object_lines(o, ind="    "):
     elif k == "value":
         ex = merged_extra("value", o.get("extra"))
         ch = channel_of(o)
-        decimals = max(0, int(ex["decimals"]))
-        expr = f'{lua_str(str(o.get("text", "VALUE")) + ": ")} .. string.format("%.{decimals}f", values[{ch}] or 0)'
+        label = o["text"] if o.get("text") is not None else "VALUE"
+        prefix = value_prefix(label, ex)
+        fmt = value_number_format(ex)
+        expr = f'string.format("{fmt}", values[{ch}] or 0)'
+        if prefix:
+            expr = f"{lua_str(prefix)} .. {expr}"
         if ex["suffix"]:
-            expr += f" .. {lua_str(ex['suffix'])}"
+            expr = f"{expr} .. {lua_str(ex['suffix'])}"
         lines.append(f"{ind}{set_color(o.get('color'))}")
-        lines.append(f"{ind}screen.drawText({x}, {y}, {expr})")
+        align = ex["align"]
+        if align == "left":
+            lines.append(f"{ind}screen.drawText({x}, {y}, {expr})")
+        else:
+            ref_text = value_label(label, ex).replace("\n", " ").replace("\r", " ")
+            ref_w = len(ref_text) * CHAR_W
+            if align == "center":
+                cx = lua_num(float(o["x"]) + ref_w / 2.0)
+                lines.append(f"{ind}do local s = {expr}; screen.drawText("
+                             f"math.floor({cx} - #s * {lua_num(CHAR_W / 2)} + 0.5), {y}, s) end")
+            else:
+                rx = lua_num(float(o["x"]) + ref_w)
+                lines.append(f"{ind}do local s = {expr}; screen.drawText({rx} - #s * {CHAR_W}, {y}, s) end")
     elif k in ("rect", "circle"):
         w, h = float(o.get("w", 20)), float(o.get("h", 20))
         stroke = o.get("stroke") or o.get("color")

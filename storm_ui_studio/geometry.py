@@ -124,6 +124,36 @@ def resolution_from_project(data):
     return (*DEFAULT_RESOLUTION, "default")
 
 
+# ---------------------------------------------------- colocação inicial
+def _place_axis(size, screen_size, snap=True, grid=GRID_SIZE):
+    """Centraliza um segmento de comprimento `size` dentro de [0, screen_size]."""
+    if size >= screen_size:
+        return 0
+    pos = (screen_size - size) / 2
+    if snap:
+        pos = snap_value(pos, grid)
+        if pos + size > screen_size:
+            pos = math.floor((screen_size - size) / grid) * grid
+    return max(0, min(pos, screen_size - size))
+
+
+def initial_object_bounds(default_w, default_h, screen_w, screen_h,
+                          snap=True, grid=GRID_SIZE, square=False):
+    """Posição e tamanho iniciais de um novo objeto para caber no monitor.
+
+    Centraliza na tela atual, reduz dimensões padrão maiores que o monitor
+    e respeita a grade quando `snap` está ligado sem empurrar para fora.
+    """
+    w = min(default_w, screen_w) if default_w > 0 else 0
+    h = min(default_h, screen_h) if default_h > 0 else 0
+    if square and w > 0 and h > 0:
+        side = min(w, h)
+        w, h = side, side
+    x = _place_axis(w, screen_w, snap=snap, grid=grid)
+    y = _place_axis(h, screen_h, snap=snap, grid=grid)
+    return x, y, w, h
+
+
 # ---------------------------------------------------------------- zoom
 def fit_zoom(view_w, view_h, screen_w, screen_h, margin=16,
              min_zoom=0.35, max_zoom=12.0):

@@ -329,7 +329,8 @@ def test_inspector_rows_follow_kind(win):
     win.scene.add_object("text")
     assert vis(ins.text) and not vis(ins.channel) and not vis(ins.vmin)
     win.scene.add_object("value")
-    assert vis(ins.decimals) and vis(ins.suffix) and vis(ins.channel) and not vis(ins.vmax)
+    assert (vis(ins.decimals) and vis(ins.digits) and vis(ins.separator) and vis(ins.suffix)
+            and vis(ins.preview) and vis(ins.align_widget) and vis(ins.channel) and not vis(ins.vmax))
     assert ins.form.labelForField(ins.text).text() == "Rótulo"
     select(win, p)
     assert ins.form.labelForField(ins.color_btn).text() == "Cor da barra"
@@ -516,3 +517,80 @@ def test_view_shows_hard_blocky_pixels(win):
         tl = win.view.mapFromScene(sx + 0.3, sy + 0.3); br = win.view.mapFromScene(sx + 0.7, sy + 0.7)
         colors = {img.pixel(x, y) for x in range(tl.x(), br.x() + 1) for y in range(tl.y(), br.y() + 1)}
         assert len(colors) == 1, (sx, sy, len(colors))
+
+
+# ---------------------------------------- colocação no monitor e valor de sensor
+@pytest.mark.parametrize("kind", ["text", "rect", "circle", "line", "progress", "gauge"])
+def test_new_objects_always_fit_inside_32x32_monitor(win, kind):
+    win.resolution.setCurrentText("32 × 32")
+    QApplication.processEvents()
+    win.add_tool(kind)
+    QApplication.processEvents()
+    assert win.scene.out_of_bounds_count() == 0
+    r = geom(win.scene.selectedItems()[0])
+    assert 0 <= r[0] and r[0] + r[2] <= 32
+    assert 0 <= r[1] and r[1] + r[3] <= 32
+
+
+def test_value_full_customization_and_alignment_in_inspector(win, tmp_path, monkeypatch):
+    ins = win.inspector
+    v = win.scene.add_object("value")
+    v.setPos(20, 8)
+    select(win, v)
+    ins.text.setText("")
+    ins.decimals.setValue(0)
+    ins.digits.setValue(0)
+    ins.preview.setValue(99)
+    QApplication.processEvents()
+    assert v.display_text() == "99"
+
+    # Alinhado à direita: passar de 99 (10 px) para 100 (15 px) expande para a esquerda
+    ins.align_buttons["right"].click()
+    ins.preview.setValue(100)
+    QApplication.processEvents()
+    assert v.display_text() == "100"
+    assert v.pos().x() == 15
+
+    # Centralizado: passar de 100 (15 px) para 5 (5 px) mantém o centro
+    ins.align_buttons["center"].click()
+    center_before = v.pos().x() + geom(v)[2] / 2
+    ins.preview.setValue(5)
+    QApplication.processEvents()
+    center_after = v.pos().x() + geom(v)[2] / 2
+    assert center_after == pytest.approx(center_before)
+
+    # Dígitos com zeros à esquerda + separador personalizado
+    ins.text.setText("SPD")
+    ins.separator.setText(" ")
+    ins.digits.setValue(3)
+    ins.suffix.setText("kt")
+    QApplication.processEvents()
+    assert v.display_text() == "SPD 005kt"
+
+    # Roundtrip salvar/abrir preserva tudo (inclusive rótulo vazio após reset)
+    ins.text.setText("")
+    QApplication.processEvents()
+    before = win.scene.exportable_items()
+    path = tmp_path / "val.suis"
+    win.project_path = str(path)
+    win.save_project()
+    win.new_project()
+    monkeypatch.setattr(app_main.QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), ""))
+    win.open_project()
+    assert win.scene.exportable_items() == before
+
+
+def test_editor_preview_matches_value_when_aligned(win):
+    v = win.scene.add_object("value")
+    v.setPos(40, 16)
+    v.setPlainText("")
+    v.setData(ROLE_EXTRA, {"decimals": 1, "digits": 3, "separator": ": ", "suffix": "K",
+                           "align": "center", "preview": 12.5})
+    v.refresh()
+    assert v.display_text() == "012.5K"
+    # pixels do editor batem com draw_calls/rasterizer
+    from rasterizer import render
+    data, _, _ = render(app_main.draw_calls(win.scene.exportable_items()), 288, 160)
+    img = win.scene.pixel_image()
+    ed = bytes(img.constBits())[: 288 * 160 * 4]
+    assert all(ed[i:i + 3] == data[i:i + 3] for i in range(0, 288 * 160 * 4, 4))
