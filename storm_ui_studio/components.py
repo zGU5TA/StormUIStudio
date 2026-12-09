@@ -19,6 +19,7 @@ DEFAULT_TRACK = "#1B3038"
 GAUGE_START_DEG = 135.0   # canto inferior esquerdo (y para baixo, sentido horário)
 GAUGE_SWEEP_DEG = 270.0
 GAUGE_SEGMENTS = 32
+GAUGE_DIRECTIONS = ("cw", "ccw")   # horário / anti-horário
 
 
 def default_extra(kind):
@@ -34,7 +35,8 @@ def default_extra(kind):
     if kind == "progress":
         return {"min": 0.0, "max": 100.0, "preview": 60.0, "orientation": "horizontal"}
     if kind == "gauge":
-        return {"min": 0.0, "max": 100.0, "preview": 60.0, "thickness": 4.0}
+        return {"min": 0.0, "max": 100.0, "preview": 60.0, "thickness": 4.0,
+                "start_deg": GAUGE_START_DEG, "sweep_deg": GAUGE_SWEEP_DEG, "direction": "cw"}
     return {}
 
 
@@ -54,7 +56,35 @@ def merged_extra(kind, extra):
             result["preview"] = float(result["preview"])
         except (TypeError, ValueError):
             result["preview"] = 0.0
+    if kind == "gauge":
+        def num(key, fallback):
+            try:
+                v = float(result[key])
+                return v if v == v else fallback          # NaN -> padrão
+            except (TypeError, ValueError):
+                return fallback
+        result["start_deg"] = num("start_deg", GAUGE_START_DEG) % 360.0
+        result["sweep_deg"] = max(0.0, min(360.0, num("sweep_deg", GAUGE_SWEEP_DEG)))
+        if result["direction"] not in GAUGE_DIRECTIONS:
+            result["direction"] = "cw"
     return result
+
+
+def gauge_angles(extra):
+    """(início, varredura com sinal) em radianos, arredondados a 4 casas como no Lua gerado.
+    Ângulos em graus: 0° = direita (3 h), crescendo no sentido horário na tela.
+    Anti-horário => varredura negativa."""
+    import math
+    ex = merged_extra("gauge", extra)
+    a0 = float(f"{math.radians(ex['start_deg']):.4f}")
+    sw = float(f"{math.radians(ex['sweep_deg']):.4f}")
+    return a0, (-sw if ex["direction"] == "ccw" else sw)
+
+
+def gauge_segments(sweep_deg):
+    """Segmentos do arco inteiro: mesma densidade do medidor de 270° (32 segmentos)."""
+    import math
+    return max(1, math.ceil(GAUGE_SEGMENTS * sweep_deg / GAUGE_SWEEP_DEG - 1e-9))
 
 
 def fraction(value, vmin, vmax):

@@ -7,12 +7,12 @@ pré-visualização não pode divergir do código exportado.
 import math
 
 try:
-    from storm_ui_studio.components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
+    from storm_ui_studio.components import (gauge_angles, gauge_segments, CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
                                             GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction,
                                             format_value_text, value_label)
     from storm_ui_studio.lua_gen import lua_num, rgb, channel_of
 except ImportError:
-    from components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
+    from components import (gauge_angles, gauge_segments, CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
                             GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction,
                             format_value_text, value_label)
     from lua_gen import lua_num, rgb, channel_of
@@ -115,12 +115,14 @@ def draw_calls(objects, inputs=None):
             t = max(1.0, min(float(ex["thickness"]), r))
             cx, cy = _n(float(o["x"]) + w / 2), _n(float(o["y"]) + h / 2)
             r1, r0 = _n(r), _n(r - t)
-            a0 = float(f"{math.radians(GAUGE_START_DEG):.4f}")
-            sw = float(f"{math.radians(GAUGE_SWEEP_DEG):.4f}")
+            a0, sw = gauge_angles(ex)
+            if abs(sw) < 1e-9:
+                continue
+            nseg = gauge_segments(ex["sweep_deg"])
             if o.get("fill"):
                 calls.append(_color(o["fill"]))
-                _arc(calls, cx, cy, r0, r1, a0, a0 + sw, GAUGE_SEGMENTS)
+                _arc(calls, cx, cy, r0, r1, a0, a0 + sw, nseg)
             calls.append(_color(o.get("color"), "#69D9F4"))
             if p > 0:
-                _arc(calls, cx, cy, r0, r1, a0, a0 + sw * p, max(1, math.ceil(GAUGE_SEGMENTS * p)))
+                _arc(calls, cx, cy, r0, r1, a0, a0 + sw * p, max(1, math.ceil(nseg * p)))
     return calls

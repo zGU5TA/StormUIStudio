@@ -39,7 +39,7 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -621,6 +621,13 @@ class Inspector(QWidget):
         self.orientation.addItem("Horizontal", "horizontal")
         self.orientation.addItem("Vertical", "vertical")
         self.thickness = QDoubleSpinBox(); self.thickness.setRange(1, 64); self.thickness.setDecimals(1)
+        self.start_deg = QDoubleSpinBox(); self.start_deg.setRange(0, 359); self.start_deg.setDecimals(1)
+        self.start_deg.setSuffix("°"); self.start_deg.setWrapping(True)
+        self.sweep_deg = QDoubleSpinBox(); self.sweep_deg.setRange(0, 360); self.sweep_deg.setDecimals(1)
+        self.sweep_deg.setSuffix("°")
+        self.direction = QComboBox()
+        self.direction.addItem("Horário", "cw")
+        self.direction.addItem("Anti-horário", "ccw")
         self.digits = QSpinBox(); self.digits.setRange(0, 12); self.digits.setSpecialValueText("Auto")
         self.decimals = QSpinBox(); self.decimals.setRange(0, 6)
         self.suffix = QLineEdit()
@@ -670,6 +677,9 @@ class Inspector(QWidget):
         self.form.addRow("Pré-visualização", self.preview)
         self.form.addRow("Sentido", self.orientation)
         self.form.addRow("Espessura do arco", self.thickness)
+        self.form.addRow("Ângulo inicial", self.start_deg)
+        self.form.addRow("Abertura do arco", self.sweep_deg)
+        self.form.addRow("Direção", self.direction)
         self.form.addRow("Dígitos inteiros", self.digits)
         self.form.addRow("Casas decimais", self.decimals)
         self.form.addRow("Sufixo", self.suffix)
@@ -679,15 +689,18 @@ class Inspector(QWidget):
         self.form.addRow("Preenchimento", self.fill_btn)
         self.form.addRow("", self.fill_clear_btn)
         self._optional = [self.text, self.separator, self.channel, self.vmin, self.vmax, self.preview,
-                          self.orientation, self.thickness, self.digits, self.decimals, self.suffix,
+                          self.orientation, self.thickness, self.start_deg, self.sweep_deg, self.direction,
+                          self.digits, self.decimals, self.suffix,
                           self.align_widget, self.color_btn, self.stroke_btn, self.fill_btn, self.fill_clear_btn]
         self._inputs = [self.x, self.y, self.text, self.separator, self.channel, self.vmin, self.vmax,
-                        self.preview, self.orientation, self.thickness, self.digits, self.decimals,
+                        self.preview, self.orientation, self.thickness, self.start_deg, self.sweep_deg,
+                        self.direction, self.digits, self.decimals,
                         self.suffix, self.align_group]
         for w in (self.x, self.y, self.channel, self.vmin, self.vmax, self.preview,
-                  self.thickness, self.digits, self.decimals):
+                  self.thickness, self.start_deg, self.sweep_deg, self.digits, self.decimals):
             w.valueChanged.connect(self.apply)
         self.orientation.currentIndexChanged.connect(self.apply)
+        self.direction.currentIndexChanged.connect(self.apply)
         self.align_group.buttonClicked.connect(self.apply)
         self.text.textChanged.connect(self.apply)
         self.separator.textChanged.connect(self.apply)
@@ -725,6 +738,7 @@ class Inspector(QWidget):
             "progress": {self.channel, self.vmin, self.vmax, self.preview, self.orientation,
                          self.color_btn, self.stroke_btn, self.fill_btn, self.fill_clear_btn},
             "gauge": {self.channel, self.vmin, self.vmax, self.preview, self.thickness,
+                      self.start_deg, self.sweep_deg, self.direction,
                       self.color_btn, self.fill_btn, self.fill_clear_btn},
         }.get(kind, set())
         for w in self._optional:
@@ -758,6 +772,8 @@ class Inspector(QWidget):
                 self.orientation.setCurrentIndex(max(0, self.orientation.findData(ex["orientation"])))
             else:
                 self.thickness.setValue(ex["thickness"])
+                self.start_deg.setValue(ex["start_deg"]); self.sweep_deg.setValue(ex["sweep_deg"])
+                self.direction.setCurrentIndex(max(0, self.direction.findData(ex["direction"])))
         if kind == "value":
             ex = merged_extra(kind, item.data(ROLE_EXTRA))
             self.separator.setText(ex["separator"])
@@ -877,6 +893,9 @@ class Inspector(QWidget):
                 ex["orientation"] = self.orientation.currentData() or "horizontal"
             else:
                 ex["thickness"] = self.thickness.value()
+                ex["start_deg"] = self.start_deg.value()
+                ex["sweep_deg"] = self.sweep_deg.value()
+                ex["direction"] = self.direction.currentData() or "cw"
             item.setData(ROLE_EXTRA, ex)
         if isinstance(item, GameTextItem):
             item.refresh()

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 — Medidor circular configurável
+- Novas propriedades do medidor: **Ângulo inicial** (0–359°), **Abertura do arco** (0–360°) e **Direção**
+  (horário / anti-horário). Convenção: 0° = direita (3 h), crescendo no sentido horário na tela.
+- O trilho cobre toda a abertura; o preenchimento ocupa `abertura × porcentagem` a partir do ângulo
+  inicial, na direção escolhida. Abertura 0° não desenha nada; 360° é um círculo fechado.
+- Densidade de segmentos proporcional à abertura (270° mantém 32). Editor, preview e Lua usam a mesma lógica
+  (`components.gauge_angles` / `gauge_segments`).
+- Compatibilidade: projetos antigos abrem como 135° / 270° / horário, com Lua idêntico ao anterior.
+- Testes: 260 (inclui 72 combinações de início × abertura × direção comparando o preview ao Lua executado e
+  verificação de pixels do trilho/preenchimento).
+- Não feito: controle visual circular (dial); os campos numéricos aceitam valores exatos.
+
 ## 0.7.0 — Colocação adaptada ao monitor e Valor de sensor personalizável
 - **Colocação inicial:** novos objetos agora são centralizados dentro da resolução atual do monitor e
   têm o tamanho padrão ajustado quando o monitor é menor que o objeto (ex.: círculo/medidor/barra em

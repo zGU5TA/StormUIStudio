@@ -6,6 +6,7 @@ Regras do Stormworks respeitadas:
 * Apenas bibliotecas disponíveis no jogo (math, string, ...).
 """
 from components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG, GAUGE_SEGMENTS,
+                        gauge_angles, gauge_segments,
                         RECT_OUTLINE_EXTRA, merged_extra, value_label, value_number_format,
                         value_prefix)
 import math
@@ -98,16 +99,20 @@ def _gauge(o, ind):
     t = max(1.0, min(float(ex["thickness"]), r))
     cx, cy = lua_num(x + w / 2), lua_num(y + h / 2)
     r1, r0 = lua_num(r), lua_num(r - t)
-    a0 = math.radians(GAUGE_START_DEG)
-    sw = math.radians(GAUGE_SWEEP_DEG)
-    A0, SW = f"{a0:.4f}", f"{sw:.4f}"
+    a0, sw = gauge_angles(ex)
+    if abs(sw) < 1e-9:                      # abertura 0°: nada a desenhar
+        return []
+    A0 = f"{a0:.4f}"
+    SW = f"{abs(sw):.4f}"
+    op = "-" if sw < 0 else "+"
+    nseg = gauge_segments(ex["sweep_deg"])
     out = [f"{ind}do local p = pct(values[{ch}] or 0, {lua_num(ex['min'])}, {lua_num(ex['max'])})"]
     if o.get("fill"):
         out += [f"{ind}    {set_color(o['fill'])}",
-                f"{ind}    arc({cx}, {cy}, {r0}, {r1}, {A0}, {A0} + {SW}, {GAUGE_SEGMENTS})"]
+                f"{ind}    arc({cx}, {cy}, {r0}, {r1}, {A0}, {A0} {op} {SW}, {nseg})"]
     out += [f"{ind}    {set_color(o.get('color'), '#69D9F4')}",
-            f"{ind}    if p > 0 then arc({cx}, {cy}, {r0}, {r1}, {A0}, {A0} + {SW} * p, "
-            f"math.max(1, math.ceil({GAUGE_SEGMENTS} * p))) end",
+            f"{ind}    if p > 0 then arc({cx}, {cy}, {r0}, {r1}, {A0}, {A0} {op} {SW} * p, "
+            f"math.max(1, math.ceil({nseg} * p))) end",
             f"{ind}end"]
     return out
 
