@@ -6,7 +6,8 @@ Regras do Stormworks respeitadas:
 * Apenas bibliotecas disponíveis no jogo (math, string, ...).
 """
 from components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG, GAUGE_SEGMENTS,
-                        gauge_angles, gauge_segments, circle_outline_args,
+                        gauge_angles, gauge_segments, circle_outline_args, circle_ring_args, circle_fill_args, border_bands,
+                        line_quad, normalize_stroke_w,
                         RECT_OUTLINE_EXTRA, merged_extra, value_label, value_number_format,
                         value_prefix)
 import math
@@ -84,9 +85,11 @@ def _progress(o, ind):
     else:
         out.append(f"{ind}    local n = math.floor({W} * p + 0.5)")
         out.append(f"{ind}    if n > 0 then screen.drawRectF({X}, {Y}, n, {H}) end")
-    out += [f"{ind}    {set_color(o.get('stroke') or o.get('color'), '#69D9F4')}",
-            f"{ind}    screen.drawRect({X}, {Y}, {lua_num(max(0, w - RECT_OUTLINE_EXTRA))}, {lua_num(max(0, h - RECT_OUTLINE_EXTRA))})",
-            f"{ind}end"]
+    t = normalize_stroke_w(o.get("stroke_w", 1), "progress")
+    if t >= 1:
+        out.append(f"{ind}    {set_color(o.get('stroke') or o.get('color'), '#69D9F4')}")
+        out += _border_lines("rect", x, y, w, h, t, ind + "    ")
+    out.append(f"{ind}end")
     return out
 
 
@@ -115,6 +118,25 @@ def _gauge(o, ind):
             f"math.max(1, math.ceil({nseg} * p))) end",
             f"{ind}end"]
     return out
+
+
+def border_needs_arc(o):
+    return o["kind"] == "circle" and normalize_stroke_w(o.get("stroke_w", 1), "circle") > 1
+
+
+def _border_lines(kind, x, y, w, h, t, ind):
+    """Borda de espessura t (>=1) dentro da caixa. t=1 usa drawRect/drawCircle (compat.)."""
+    if kind == "circle":
+        if t == 1:
+            cx, cy, r = circle_outline_args(x, y, w, h)
+            return [f"{ind}screen.drawCircle({lua_num(cx)}, {lua_num(cy)}, {lua_num(r)})"]
+        cx, cy, r0, r1, n = circle_ring_args(x, y, w, h, t)
+        return [f"{ind}arc({lua_num(cx)}, {lua_num(cy)}, {lua_num(r0)}, {lua_num(r1)}, 0, 6.2832, {n})"]
+    if t == 1:
+        return [f"{ind}screen.drawRect({lua_num(x)}, {lua_num(y)}, {lua_num(max(0, w - RECT_OUTLINE_EXTRA))}, "
+                f"{lua_num(max(0, h - RECT_OUTLINE_EXTRA))})"]
+    return [f"{ind}screen.drawRectF({lua_num(bx)}, {lua_num(by)}, {lua_num(bw)}, {lua_num(bh)})"
+            for bx, by, bw, bh in border_bands(x, y, w, h, t)]
 
 
 def _object_lines(o, ind="    "):
@@ -152,25 +174,31 @@ def _object_lines(o, ind="    "):
                 lines.append(f"{ind}do local s = {expr}; screen.drawText({rx} - #s * {CHAR_W}, {y}, s) end")
     elif k in ("rect", "circle"):
         w, h = float(o.get("w", 20)), float(o.get("h", 20))
+        ox, oy = float(o["x"]), float(o["y"])
         stroke = o.get("stroke") or o.get("color")
+        t = normalize_stroke_w(o.get("stroke_w", 1), k)
         if k == "circle":
-            args = f"{lua_num(float(o['x']) + w / 2)}, {lua_num(float(o['y']) + h / 2)}, {lua_num(min(w, h) / 2)}"
-            ocx, ocy, orr = circle_outline_args(float(o["x"]), float(o["y"]), w, h)
-            args_outline = f"{lua_num(ocx)}, {lua_num(ocy)}, {lua_num(orr)}"
+            fcx, fcy, fr = circle_fill_args(ox, oy, w, h)
+            fill_args = f"{lua_num(fcx)}, {lua_num(fcy)}, {lua_num(fr)}"
         else:
-            args = f"{x}, {y}, {lua_num(w)}, {lua_num(h)}"
-            args_outline = (f"{x}, {y}, {lua_num(max(0, w - RECT_OUTLINE_EXTRA))}, "
-                            f"{lua_num(max(0, h - RECT_OUTLINE_EXTRA))}")
+            fill_args = f"{x}, {y}, {lua_num(w)}, {lua_num(h)}"
         fn = "Rect" if k == "rect" else "Circle"
         if o.get("fill"):
             lines.append(f"{ind}{set_color(o['fill'])}")
-            lines.append(f"{ind}screen.draw{fn}F({args})")
-        lines.append(f"{ind}{set_color(stroke)}")
-        lines.append(f"{ind}screen.draw{fn}({args_outline})")
+            lines.append(f"{ind}screen.draw{fn}F({fill_args})")
+        if t >= 1:
+            lines.append(f"{ind}{set_color(stroke)}")
+            lines += _border_lines(k, ox, oy, w, h, t, ind)
     elif k == "line":
+        t = normalize_stroke_w(o.get("stroke_w", 1), "line")
         lines.append(f"{ind}{set_color(o.get('stroke') or o.get('color'))}")
-        lines.append(f"{ind}screen.drawLine({x}, {y}, {lua_num(float(o['x']) + float(o.get('x2', 40)))}, "
-                     f"{lua_num(float(o['y']) + float(o.get('y2', 0)))})")
+        x2, y2 = float(o["x"]) + float(o.get("x2", 40)), float(o["y"]) + float(o.get("y2", 0))
+        quad = line_quad(float(o["x"]), float(o["y"]), x2, y2, t) if t > 1 else None
+        if quad:
+            for tri in quad:
+                lines.append(f"{ind}screen.drawTriangleF({', '.join(lua_num(v) for v in tri)})")
+        else:
+            lines.append(f"{ind}screen.drawLine({x}, {y}, {lua_num(x2)}, {lua_num(y2)})")
     elif k == "progress":
         lines += _progress(o, ind)
     elif k == "gauge":
@@ -195,7 +223,7 @@ def block_code(objects, index=0, total=1):
     head += ["end", ""]
     if kinds & {"progress", "gauge"}:
         head += [HELPER_PCT, ""]
-    if "gauge" in kinds:
+    if "gauge" in kinds or any(border_needs_arc(o) for o in objects):
         head += [HELPER_ARC, ""]
     lines = head + ["function onDraw()"]
     if index == 0:

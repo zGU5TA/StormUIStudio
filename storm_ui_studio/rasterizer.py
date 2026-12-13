@@ -18,10 +18,10 @@ import math
 
 try:
     from storm_ui_studio.pixelfont import glyph, CHAR_W
-    from storm_ui_studio.components import RECT_OUTLINE_EXTRA
+    from storm_ui_studio.components import RECT_OUTLINE_EXTRA, circle_segment_count
 except ImportError:
     from pixelfont import glyph, CHAR_W
-    from components import RECT_OUTLINE_EXTRA
+    from components import RECT_OUTLINE_EXTRA, circle_segment_count
 
 # Polígono com nº de lados múltiplo de 4 (simétrico nos 4 quadrantes, vértices nos pontos
 # cardeais): ~2 lados por pixel de raio, no mínimo 16. Valores ASSUMIDOS: calibrar no jogo.
@@ -34,7 +34,7 @@ def _round(v):
 
 
 def circle_segments(r):
-    return max(CIRCLE_MIN_SEGMENTS, 4 * _round(abs(r) * CIRCLE_SEGMENTS_PER_RADIUS / 4))
+    return circle_segment_count(r)
 
 
 def circle_points(cx, cy, r):

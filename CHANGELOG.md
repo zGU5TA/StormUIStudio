@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0 — Borda configurável e preenchimento sempre dentro da borda
+- **Espessura da borda** (0–16 px) para retângulo, círculo e barra de progresso; **espessura da linha** (1–16 px).
+  0 = sem borda. A borda cresce para dentro da caixa do objeto (a caixa nunca aumenta).
+- **Preenchimento nunca passa da borda:** o círculo preenchido usava raio `min(w,h)/2`, 0,5 px maior que o do
+  contorno; agora usa o mesmo raio do contorno (centro geométrico, raio `(min(w,h)-1)/2`). Teste de regressão
+  verifica, para vários tamanhos e espessuras, que o primeiro e o último pixel de cada linha/coluna são borda.
+- Lua: espessura 1 gera o mesmo código de antes (`drawRect`/`drawCircle`/`drawLine`); maior que 1 usa faixas de
+  `drawRectF` (retângulo), anel de triângulos com o helper `arc` (círculo) e dois `drawTriangleF` (linha grossa).
+- Projetos antigos abrem com espessura 1 (propriedade `stroke_w` opcional no `.suis`).
+- Testes: 445 (+1 ignorado).
+- Não incluído: cantos arredondados e estilos de borda (tracejado), pois o jogo não tem primitivas para isso.
+
 ## 0.9.1 — Círculo corrigido
 - **Causa do círculo "torto":** o polígono tinha poucos lados (`max(8, round(r*0.6))` = 9 lados para r=15, número
   ímpar e assimétrico) e o contorno passava 1 px do retângulo do objeto (raio/centro sem a compensação de

@@ -20,7 +20,7 @@ try:  # execução como pacote (python -m storm_ui_studio.main)
     from storm_ui_studio.components import (
         CHANNEL_KINDS, RESIZABLE_KINDS, VALUE_ALIGNS, DEFAULT_COLOR, DEFAULT_TRACK,
         GAUGE_START_DEG, GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra,
-        fraction, value_label, text_size)
+        fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w)
     from storm_ui_studio.lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from storm_ui_studio.guide import wiring_guide
     from storm_ui_studio.preview import draw_calls
@@ -33,14 +33,14 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from components import (
         CHANNEL_KINDS, RESIZABLE_KINDS, VALUE_ALIGNS, DEFAULT_COLOR, DEFAULT_TRACK,
         GAUGE_START_DEG, GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra,
-        fraction, value_label, text_size)
+        fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w)
     from lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from guide import wiring_guide
     from preview import draw_calls
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.9.1"
+APP_VERSION = "0.10.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -51,6 +51,7 @@ ROLE_LAYER_NAME = 5
 ROLE_VISIBLE = 6
 ROLE_STROKE = 7
 ROLE_FILL = 8
+ROLE_STROKE_W = 9      # espessura da borda/linha (0 = sem borda)
 
 
 class GameTextItem(QGraphicsTextItem):
@@ -298,6 +299,8 @@ class EditorScene(QGraphicsScene):
                  "z": item.zValue(), "visible": item.isVisible(),
                  "stroke": item.data(ROLE_STROKE) or item.data(ROLE_COLOR) or "#FFFFFF",
                  "fill": item.data(ROLE_FILL)}
+            if kind in STROKE_KINDS:
+                d["stroke_w"] = normalize_stroke_w(item.data(ROLE_STROKE_W), kind)
             if kind in ("text", "value"):
                 d["text"] = item.toPlainText()
             if kind in CHANNEL_KINDS:
@@ -630,6 +633,9 @@ class Inspector(QWidget):
         self.orientation.addItem("Horizontal", "horizontal")
         self.orientation.addItem("Vertical", "vertical")
         self.thickness = QDoubleSpinBox(); self.thickness.setRange(1, 64); self.thickness.setDecimals(1)
+        self.stroke_w = QSpinBox(); self.stroke_w.setRange(0, MAX_STROKE_W); self.stroke_w.setSuffix(" px")
+        self.stroke_w.setToolTip("Espessura da borda (0 = sem borda). A borda cresce para dentro e o "
+                                 "preenchimento nunca passa dela.")
         self.start_deg = QDoubleSpinBox(); self.start_deg.setRange(0, 359); self.start_deg.setDecimals(1)
         self.start_deg.setSuffix("°"); self.start_deg.setWrapping(True)
         self.sweep_deg = QDoubleSpinBox(); self.sweep_deg.setRange(0, 360); self.sweep_deg.setDecimals(1)
@@ -686,6 +692,7 @@ class Inspector(QWidget):
         self.form.addRow("Pré-visualização", self.preview)
         self.form.addRow("Sentido", self.orientation)
         self.form.addRow("Espessura do arco", self.thickness)
+        self.form.addRow("Espessura da borda", self.stroke_w)
         self.form.addRow("Ângulo inicial", self.start_deg)
         self.form.addRow("Abertura do arco", self.sweep_deg)
         self.form.addRow("Direção", self.direction)
@@ -698,15 +705,15 @@ class Inspector(QWidget):
         self.form.addRow("Preenchimento", self.fill_btn)
         self.form.addRow("", self.fill_clear_btn)
         self._optional = [self.text, self.separator, self.channel, self.vmin, self.vmax, self.preview,
-                          self.orientation, self.thickness, self.start_deg, self.sweep_deg, self.direction,
+                          self.orientation, self.thickness, self.stroke_w, self.start_deg, self.sweep_deg, self.direction,
                           self.digits, self.decimals, self.suffix,
                           self.align_widget, self.color_btn, self.stroke_btn, self.fill_btn, self.fill_clear_btn]
         self._inputs = [self.x, self.y, self.text, self.separator, self.channel, self.vmin, self.vmax,
-                        self.preview, self.orientation, self.thickness, self.start_deg, self.sweep_deg,
+                        self.preview, self.orientation, self.thickness, self.stroke_w, self.start_deg, self.sweep_deg,
                         self.direction, self.digits, self.decimals,
                         self.suffix, self.align_group]
         for w in (self.x, self.y, self.channel, self.vmin, self.vmax, self.preview,
-                  self.thickness, self.start_deg, self.sweep_deg, self.digits, self.decimals):
+                  self.thickness, self.stroke_w, self.start_deg, self.sweep_deg, self.digits, self.decimals):
             w.valueChanged.connect(self.apply)
         self.orientation.currentIndexChanged.connect(self.apply)
         self.direction.currentIndexChanged.connect(self.apply)
@@ -741,10 +748,10 @@ class Inspector(QWidget):
             "text": {self.text, self.color_btn},
             "value": {self.text, self.separator, self.channel, self.digits, self.decimals,
                       self.suffix, self.preview, self.align_widget, self.color_btn},
-            "rect": {self.stroke_btn, self.fill_btn, self.fill_clear_btn},
-            "circle": {self.stroke_btn, self.fill_btn, self.fill_clear_btn},
-            "line": {self.stroke_btn},
-            "progress": {self.channel, self.vmin, self.vmax, self.preview, self.orientation,
+            "rect": {self.stroke_btn, self.stroke_w, self.fill_btn, self.fill_clear_btn},
+            "circle": {self.stroke_btn, self.stroke_w, self.fill_btn, self.fill_clear_btn},
+            "line": {self.stroke_btn, self.stroke_w},
+            "progress": {self.channel, self.vmin, self.vmax, self.preview, self.orientation, self.stroke_w,
                          self.color_btn, self.stroke_btn, self.fill_btn, self.fill_clear_btn},
             "gauge": {self.channel, self.vmin, self.vmax, self.preview, self.thickness,
                       self.start_deg, self.sweep_deg, self.direction,
@@ -774,6 +781,10 @@ class Inspector(QWidget):
         self.x.setValue(item.pos().x()); self.y.setValue(item.pos().y())
         self.text.setText(item.toPlainText() if kind in ("text", "value") else "")
         self.channel.setValue(int(item.data(ROLE_CHANNEL) or 1))
+        if kind in STROKE_KINDS:
+            self.stroke_w.setMinimum(1 if kind == "line" else 0)
+            self.stroke_w.setValue(normalize_stroke_w(item.data(ROLE_STROKE_W), kind))
+            self._row_label(self.stroke_w, "Espessura da linha" if kind == "line" else "Espessura da borda")
         if kind in ("progress", "gauge"):
             ex = merged_extra(kind, item.data(ROLE_EXTRA))
             self.vmin.setValue(ex["min"]); self.vmax.setValue(ex["max"]); self.preview.setValue(ex["preview"])
@@ -886,6 +897,8 @@ class Inspector(QWidget):
             item.setPlainText(self.text.text())
         if kind in CHANNEL_KINDS:
             item.setData(ROLE_CHANNEL, self.channel.value())
+        if kind in STROKE_KINDS:
+            item.setData(ROLE_STROKE_W, normalize_stroke_w(self.stroke_w.value(), kind))
         if kind == "value":
             ex = merged_extra(kind, item.data(ROLE_EXTRA))
             ex["separator"] = self.separator.text()
@@ -1368,6 +1381,7 @@ class MainWindow(QMainWindow):
                 item.setData(ROLE_EXTRA,merged_extra(kind,o.get("extra")))
                 stroke=o.get("stroke")
                 item.setData(ROLE_STROKE, QColor(stroke).name().upper() if stroke and kind=="progress" else None)
+                if kind=="progress": item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),kind))
                 fill=o.get("fill")
                 item.setData(ROLE_FILL, QColor(fill).name().upper() if fill else None)
             elif kind in ("rect","filled_rect","circle"):
@@ -1377,12 +1391,14 @@ class MainWindow(QMainWindow):
                 if kind=="filled_rect" and not fill_value: fill_value=o.get("color","#1B3038")
                 item.setData(ROLE_STROKE, stroke.name().upper())
                 item.setData(ROLE_FILL, fill_value)
+                item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),"rect"))
                 item.setRect(0,0,o.get("w",24),o.get("h",24))
                 item.setPen(QPen(stroke,1))
                 item.setBrush(QBrush(QColor(fill_value)) if fill_value else QBrush(Qt.BrushStyle.NoBrush))
             elif kind=="line":
                 stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
                 item.setData(ROLE_STROKE, stroke.name().upper())
+                item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),"line"))
                 item.setLine(0,0,o.get("x2",40),o.get("y2",0))
                 item.setPen(QPen(stroke,1))
         self.scene.clearSelection()

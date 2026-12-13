@@ -18,6 +18,62 @@ def circle_outline_args(x, y, w, h):
     return x + (w - e) / 2, y + (h - e) / 2, max(0.0, (min(w, h) - e) / 2)
 
 
+MAX_STROKE_W = 16
+STROKE_KINDS = ("rect", "circle", "line", "progress")      # objetos com espessura de borda/linha
+
+
+def normalize_stroke_w(value, kind="rect"):
+    """Espessura da borda (inteiro). 0 = sem borda (não vale para linha: mínimo 1)."""
+    try:
+        v = int(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        v = 1
+    return max(1 if kind == "line" else 0, min(MAX_STROKE_W, v))
+
+
+def circle_segment_count(r):
+    """Lados do polígono que representa um círculo de raio r: múltiplo de 4 (simétrico),
+    ~2 por pixel de raio, mínimo 16. Valor ASSUMIDO: calibrar no jogo."""
+    return max(16, 4 * int(abs(r) * 2.0 / 4 + 0.5))
+
+
+def circle_fill_args(x, y, w, h):
+    """(cx, cy, r) do PREENCHIMENTO: centro geométrico e o mesmo raio do contorno de 1 px,
+    para o preenchimento nunca passar da borda."""
+    e = RECT_OUTLINE_EXTRA
+    return x + w / 2, y + h / 2, max(0.0, (min(w, h) - e) / 2)
+
+
+def circle_ring_args(x, y, w, h, t):
+    """(cx, cy, r_interno, r_externo, lados) do anel de borda de espessura t (>1): ocupa
+    exatamente a caixa w×h por dentro."""
+    r_out = min(w, h) / 2
+    return x + w / 2, y + h / 2, max(0.0, r_out - t), r_out, circle_segment_count(r_out)
+
+
+def border_bands(x, y, w, h, t):
+    """Retângulos (x, y, w, h) que formam a borda de espessura t por DENTRO da caixa."""
+    t = min(t, w / 2, h / 2)
+    if t <= 0:
+        return []
+    if 2 * t >= min(w, h):
+        return [(x, y, w, h)]
+    return [(x, y, w, t), (x, y + h - t, w, t), (x, y + t, t, h - 2 * t), (x + w - t, y + t, t, h - 2 * t)]
+
+
+def line_quad(x1, y1, x2, y2, t):
+    """Dois triângulos (6 pontos cada) de uma linha grossa de espessura t, ou None se degenerada."""
+    import math
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy)
+    if length == 0:
+        return None
+    nx, ny = -dy / length * t / 2, dx / length * t / 2
+    a, b = (x1 + nx, y1 + ny), (x1 - nx, y1 - ny)
+    c, d = (x2 - nx, y2 - ny), (x2 + nx, y2 + ny)
+    return [a + b + c, a + c + d]
+
+
 CHANNEL_KINDS = ("value", "progress", "gauge")      # objetos ligados a um canal Composite
 RESIZABLE_KINDS = ("rect", "circle", "progress", "gauge")
 VALUE_ALIGNS = ("left", "center", "right")
