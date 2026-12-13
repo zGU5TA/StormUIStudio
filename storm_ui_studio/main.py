@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, QTimer
 from PySide6.QtGui import (QAction, QColor, QBrush, QPen, QFont, QPainter, QPainterPath, QImage,
                            QKeySequence, QShortcut, QPixmap, QIcon)
 from PySide6.QtWidgets import (
+    QInputDialog,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QPushButton, QToolButton, QButtonGroup, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
     QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QDockWidget,
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (
 
 try:  # execução como pacote (python -m storm_ui_studio.main)
     from storm_ui_studio.geometry import (
-        GRID_SIZE, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
+        GRID_SIZE, GRID_CHOICES, normalize_grid, visible_grid_step, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
         format_resolution, parse_resolution, resolution_from_project, fit_zoom,
         initial_object_bounds)
     from storm_ui_studio.components import (
@@ -26,7 +27,7 @@ try:  # execução como pacote (python -m storm_ui_studio.main)
     from storm_ui_studio.rasterizer import render as render_pixels
 except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyInstaller
     from geometry import (
-        GRID_SIZE, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
+        GRID_SIZE, GRID_CHOICES, normalize_grid, visible_grid_step, DEFAULT_RESOLUTION, snap_point, snap_drag_delta, resize_rect,
         format_resolution, parse_resolution, resolution_from_project, fit_zoom,
         initial_object_bounds)
     from components import (
@@ -39,7 +40,7 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.9.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -130,8 +131,9 @@ class EditorScene(QGraphicsScene):
         super().__init__(parent)
         self.screen_w, self.screen_h = DEFAULT_RESOLUTION
         self.setSceneRect(0, 0, self.screen_w, self.screen_h)
-        self.grid_enabled = True
-        self.snap_enabled = True
+        self.grid_enabled = True        # exibir grade
+        self.snap_enabled = True        # encaixar na grade
+        self.grid_size = GRID_SIZE      # espaçamento lógico (px do documento)
 
     def set_resolution(self, w, h):
         self.screen_w, self.screen_h = int(w), int(h)
@@ -268,19 +270,19 @@ class EditorScene(QGraphicsScene):
             r = item.rect()
             x, y, w, h = initial_object_bounds(
                 r.width(), r.height(), self.screen_w, self.screen_h,
-                snap=snap, square=(kind in ("circle", "gauge")))
+                snap=snap, grid=self.grid_size, square=(kind in ("circle", "gauge")))
             item.setRect(0, 0, w, h)
             item.setPos(x, y)
         elif kind == "line":
             l = item.line()
             x, y, w, _ = initial_object_bounds(
-                l.x2(), 0, self.screen_w, self.screen_h, snap=snap)
+                l.x2(), 0, self.screen_w, self.screen_h, snap=snap, grid=self.grid_size)
             item.setLine(0, 0, w, 0)
             item.setPos(x, y)
         else:
             r = item.boundingRect()
             x, y, _, _ = initial_object_bounds(
-                r.width(), r.height(), self.screen_w, self.screen_h, snap=snap)
+                r.width(), r.height(), self.screen_w, self.screen_h, snap=snap, grid=self.grid_size)
             item.setPos(x, y)
 
     def exportable_items(self, include_hidden=False):
@@ -367,6 +369,11 @@ class CanvasView(QGraphicsView):
             self.scale(factor, factor)
         event.accept()
 
+    def effective_snap(self):
+        """Encaixe ligado, exceto enquanto Alt estiver pressionado (movimento livre temporário)."""
+        free = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier)
+        return self.snap_enabled and not free
+
     # ------------------------------------------------------ pintura
     def drawBackground(self, painter, rect):
         scene = self.scene()
@@ -386,14 +393,15 @@ class CanvasView(QGraphicsView):
             pen.setWidth(1)
             painter.setPen(pen)
             lines = []
-            x = math.ceil(visible.left() / GRID_SIZE) * GRID_SIZE
+            step = visible_grid_step(scene.grid_size, self.transform().m11())
+            x = math.ceil(visible.left() / step) * step
             while x <= visible.right():
                 lines.append(QLineF(x, visible.top(), x, visible.bottom()))
-                x += GRID_SIZE
-            y = math.ceil(visible.top() / GRID_SIZE) * GRID_SIZE
+                x += step
+            y = math.ceil(visible.top() / step) * step
             while y <= visible.bottom():
                 lines.append(QLineF(visible.left(), y, visible.right(), y))
-                y += GRID_SIZE
+                y += step
             painter.drawLines(lines)
         painter.restore()
 
@@ -488,7 +496,8 @@ class CanvasView(QGraphicsView):
             # Só as bordas arrastadas encaixam na grade de 8 px; a geometria é
             # sempre normalizada (rect em 0,0 e posição em pos) para que Lua e
             # projeto salvo reflitam exatamente o que aparece na tela.
-            x, y, w, h = resize_rect(origin, handle, dx, dy, snap=self.snap_enabled)
+            x, y, w, h = resize_rect(origin, handle, dx, dy, snap=self.effective_snap(),
+                                     grid=self.scene().grid_size)
             item.setPos(x, y)
             item.setRect(0, 0, w, h)
         self.viewport().update()
@@ -529,7 +538,7 @@ class CanvasView(QGraphicsView):
         dx = current.x() - self._drag_press.x()
         dy = current.y() - self._drag_press.y()
         dx, dy = snap_drag_delta(self._drag_anchor.x(), self._drag_anchor.y(),
-                                 dx, dy, self.snap_enabled)
+                                 dx, dy, self.effective_snap(), self.scene().grid_size)
         # Posição sempre calculada a partir da origem do arraste: sobrescreve
         # o deslocamento incremental do Qt e mantém o encaixe estável.
         for item, origin in self._drag_items:
@@ -1004,10 +1013,25 @@ class MainWindow(QMainWindow):
             a = QAction(label, self); a.triggered.connect(fn); tb.addAction(a)
             if label == "Desfazer": a.setShortcut("Ctrl+Z")
             if label == "Refazer": a.setShortcut("Ctrl+Y")
-        self.snap_action = QAction(f"Encaixe: ligado ({GRID_SIZE} px)", self)
+        self.grid_action = QAction("Exibir grade", self)
+        self.grid_action.setCheckable(True); self.grid_action.setChecked(True)
+        self.grid_action.setToolTip("Mostra ou esconde as linhas da grade (não altera o encaixe)")
+        self.grid_action.triggered.connect(self.toggle_grid_visible)
+        tb.addAction(self.grid_action)
+        self.snap_action = QAction(f"Encaixe: ligado ({self.scene.grid_size} px)", self)
         self.snap_action.setCheckable(True); self.snap_action.setChecked(True)
+        self.snap_action.setToolTip("Encaixa objetos na grade ao criar, mover e redimensionar. "
+                                    "Segure Alt para mover livremente.")
         self.snap_action.triggered.connect(self.toggle_snap)
         tb.addAction(self.snap_action)
+        self.grid_combo = QComboBox()
+        self.grid_combo.setToolTip("Espaçamento da grade / encaixe (px)")
+        for g in GRID_CHOICES:
+            self.grid_combo.addItem(f"Grade {g} px", g)
+        self.grid_combo.addItem("Grade personalizada…", -1)
+        self.grid_combo.setCurrentIndex(GRID_CHOICES.index(GRID_SIZE))
+        self.grid_combo.activated.connect(self._grid_combo_activated)
+        tb.addWidget(self.grid_combo)
         # Delete só vale com o foco no canvas ou na lista de camadas (não rouba a tecla
         # dos campos de texto/números do painel de propriedades).
         for widget in (self.view, self.layers):
@@ -1055,7 +1079,68 @@ class MainWindow(QMainWindow):
         self.snap_enabled = checked
         self.view.snap_enabled = checked
         self.scene.snap_enabled = checked
-        self.snap_action.setText(f"Encaixe: ligado ({GRID_SIZE} px)" if checked else "Encaixe: desligado")
+        self.snap_action.setChecked(checked)
+        self.snap_action.setText(f"Encaixe: ligado ({self.scene.grid_size} px)" if checked else "Encaixe: desligado")
+        self.save_view_settings()
+
+    def toggle_grid_visible(self, checked):
+        self.scene.grid_enabled = bool(checked)
+        self.grid_action.setChecked(bool(checked))
+        self.view.viewport().update()
+        self.save_view_settings()
+
+    def set_grid_size(self, size):
+        """Espaçamento lógico da grade/encaixe. Não mexe nos objetos existentes."""
+        size = normalize_grid(size)
+        self.scene.grid_size = size
+        self.grid_combo.blockSignals(True)
+        i = self.grid_combo.findData(size)
+        self.grid_combo.setCurrentIndex(i if i >= 0 else self.grid_combo.count() - 1)
+        self.grid_combo.setItemText(self.grid_combo.count() - 1,
+                                    "Grade personalizada…" if i >= 0 else f"Grade {size} px (personalizada)")
+        self.grid_combo.blockSignals(False)
+        self.toggle_snap(self.snap_enabled)
+        self.view.viewport().update()
+        self.save_view_settings()
+
+    def _grid_combo_activated(self, index):
+        value = self.grid_combo.itemData(index)
+        if value == -1:
+            n, ok = QInputDialog.getInt(self, "Grade personalizada", "Espaçamento (px):",
+                                        self.scene.grid_size, 1, 256)
+            if not ok:
+                self.set_grid_size(self.scene.grid_size)
+                return
+            value = n
+        self.set_grid_size(value)
+
+    # Preferências de visualização (não fazem parte do projeto nem do desfazer).
+    settings_path = None        # None = não persiste (testes); main() ativa
+
+    def _settings(self):
+        from PySide6.QtCore import QSettings
+        if self.settings_path:
+            return QSettings(str(self.settings_path), QSettings.Format.IniFormat)
+        return QSettings("StormUIStudio", "Editor")
+
+    def save_view_settings(self):
+        if not getattr(self, "persist_settings", False):
+            return
+        st = self._settings()
+        st.setValue("grid/size", self.scene.grid_size)
+        st.setValue("grid/show", self.scene.grid_enabled)
+        st.setValue("grid/snap", self.snap_enabled)
+        st.sync()
+
+    def load_view_settings(self):
+        st = self._settings()
+        show = str(st.value("grid/show", "true")).lower() not in ("false", "0")
+        snap = str(st.value("grid/snap", "true")).lower() not in ("false", "0")
+        self.scene.grid_enabled = show
+        self.grid_action.setChecked(show)
+        self.set_grid_size(normalize_grid(st.value("grid/size", GRID_SIZE)))
+        self.toggle_snap(snap)
+        self.view.viewport().update()
 
     def add_tool(self, kind):
         self.scene.add_object(kind, snap=self.snap_enabled)
@@ -1339,7 +1424,10 @@ class MainWindow(QMainWindow):
 def main():
     app=QApplication(sys.argv)
     app.setStyle("Fusion")
-    w=MainWindow(); w.show()
+    w=MainWindow()
+    w.persist_settings = True
+    w.load_view_settings()
+    w.show()
     QTimer.singleShot(0, w.view.fit_screen)  # só agora a view tem o tamanho real
     sys.exit(app.exec())
 

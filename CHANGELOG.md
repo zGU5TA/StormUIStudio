@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0 — Grade e encaixe configuráveis
+- **Espaçamento:** 1, 2, 4, 8, 16, 32 px ou personalizado (1–256), na caixa da barra de ferramentas.
+- **Três controles independentes:** *Exibir grade*, *Encaixe* (liga/desliga) e *Espaçamento*. É possível ver a
+  grade sem encaixe e encaixar com a grade escondida.
+- O espaçamento vale para criar, mover, redimensionar e duplicar objetos. Objetos existentes nunca são
+  reposicionados ao trocar o espaçamento. Os campos X/Y do painel de Propriedades continuam livres (regra existente).
+- **Alt** durante o arraste/redimensionamento move livremente, sem alterar a configuração.
+- **Grade adaptativa:** em zoom afastado só são desenhados múltiplos (potências de 2) do espaçamento, com no mínimo
+  6 px na tela; o encaixe continua usando o espaçamento lógico, independente do zoom.
+- As preferências da grade ficam salvas entre execuções (QSettings), fora do projeto `.suis` e do desfazer;
+  valores inválidos voltam ao padrão (8 px, grade e encaixe ligados).
+- Testes: 289 (+1 ignorado: caso de zoom 8 que não cabe na janela offscreen).
+
 ## 0.8.0 — Medidor circular configurável
 - Novas propriedades do medidor: **Ângulo inicial** (0–359°), **Abertura do arco** (0–360°) e **Direção**
   (horário / anti-horário). Convenção: 0° = direita (3 h), crescendo no sentido horário na tela.

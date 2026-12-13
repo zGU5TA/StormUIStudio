@@ -6,11 +6,36 @@ Ficam separadas de main.py para poderem ser testadas sem interface gráfica
 import math
 import re
 
-GRID_SIZE = 8
+GRID_SIZE = 8                              # padrão
+GRID_CHOICES = (1, 2, 4, 8, 16, 32)        # espaçamentos prontos (há também o personalizado)
+GRID_MIN, GRID_MAX = 1, 256
 DEFAULT_RESOLUTION = (288, 160)
 MAX_SCREEN_DIM = 2048
 
 _RES_RE = re.compile(r"^\s*(\d+)\s*[×xX*]\s*(\d+)\s*$")
+
+
+# --------------------------------------------------------------- grade
+def normalize_grid(value, fallback=GRID_SIZE):
+    """Espaçamento válido (inteiro de GRID_MIN a GRID_MAX); lixo volta ao padrão."""
+    try:
+        v = int(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+    return v if GRID_MIN <= v <= GRID_MAX else fallback
+
+
+def visible_grid_step(grid, zoom, min_px=6.0):
+    """Passo (em pixels do documento) das linhas DESENHADAS: o espaçamento lógico multiplicado
+    por potências de 2 até as linhas ficarem a pelo menos `min_px` pixels na tela. O encaixe
+    continua usando o espaçamento lógico."""
+    grid = normalize_grid(grid)
+    if zoom <= 0:
+        return grid
+    step = grid
+    while step * zoom < min_px:
+        step *= 2
+    return step
 
 
 # --------------------------------------------------------------- encaixe
