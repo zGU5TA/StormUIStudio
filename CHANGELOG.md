@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1 — Círculo corrigido
+- **Causa do círculo "torto":** o polígono tinha poucos lados (`max(8, round(r*0.6))` = 9 lados para r=15, número
+  ímpar e assimétrico) e o contorno passava 1 px do retângulo do objeto (raio/centro sem a compensação de
+  `RECT_OUTLINE_EXTRA` que o retângulo já tinha).
+- Agora: lados = `max(16, 4*round(r/2))` (múltiplo de 4, simétrico, ~2 lados por pixel de raio) e o contorno usa
+  centro `x+(w-1)/2` e raio `(min(w,h)-1)/2`, ocupando exatamente w×h pixels, igual ao retângulo.
+- Lua exportado para círculos muda (ex.: `drawCircle(51.5, 19.5, 11.5)` para 24×24 em (40,8)); o preenchimento segue
+  com centro e raio geométricos.
+- Convenções ainda ASSUMIDAS até calibrar no jogo (`docs/calibracao`).
+
 ## 0.9.0 — Grade e encaixe configuráveis
 - **Espaçamento:** 1, 2, 4, 8, 16, 32 px ou personalizado (1–256), na caixa da barra de ferramentas.
 - **Três controles independentes:** *Exibir grade*, *Encaixe* (liga/desliga) e *Espaçamento*. É possível ver a

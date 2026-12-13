@@ -7,12 +7,12 @@ pré-visualização não pode divergir do código exportado.
 import math
 
 try:
-    from storm_ui_studio.components import (gauge_angles, gauge_segments, CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
+    from storm_ui_studio.components import (circle_outline_args, gauge_angles, gauge_segments, CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
                                             GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction,
                                             format_value_text, value_label)
     from storm_ui_studio.lua_gen import lua_num, rgb, channel_of
 except ImportError:
-    from components import (gauge_angles, gauge_segments, CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
+    from components import (circle_outline_args, gauge_angles, gauge_segments, CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG,
                             GAUGE_SEGMENTS, RECT_OUTLINE_EXTRA, merged_extra, fraction,
                             format_value_text, value_label)
     from lua_gen import lua_num, rgb, channel_of
@@ -77,7 +77,7 @@ def draw_calls(objects, inputs=None):
             stroke = o.get("stroke") or o.get("color")
             if k == "circle":
                 a = [_n(float(o["x"]) + w / 2), _n(float(o["y"]) + h / 2), _n(min(w, h) / 2)]
-                a_out = a
+                a_out = [_n(v) for v in circle_outline_args(float(o["x"]), float(o["y"]), w, h)]
             else:
                 a = [x, y, _n(w), _n(h)]
                 a_out = [x, y, _n(max(0, w - RECT_OUTLINE_EXTRA)), _n(max(0, h - RECT_OUTLINE_EXTRA))]

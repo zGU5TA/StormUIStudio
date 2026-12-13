@@ -6,7 +6,7 @@ Regras do Stormworks respeitadas:
 * Apenas bibliotecas disponíveis no jogo (math, string, ...).
 """
 from components import (CHANNEL_KINDS, CHAR_W, GAUGE_START_DEG, GAUGE_SWEEP_DEG, GAUGE_SEGMENTS,
-                        gauge_angles, gauge_segments,
+                        gauge_angles, gauge_segments, circle_outline_args,
                         RECT_OUTLINE_EXTRA, merged_extra, value_label, value_number_format,
                         value_prefix)
 import math
@@ -155,7 +155,8 @@ def _object_lines(o, ind="    "):
         stroke = o.get("stroke") or o.get("color")
         if k == "circle":
             args = f"{lua_num(float(o['x']) + w / 2)}, {lua_num(float(o['y']) + h / 2)}, {lua_num(min(w, h) / 2)}"
-            args_outline = args
+            ocx, ocy, orr = circle_outline_args(float(o["x"]), float(o["y"]), w, h)
+            args_outline = f"{lua_num(ocx)}, {lua_num(ocy)}, {lua_num(orr)}"
         else:
             args = f"{x}, {y}, {lua_num(w)}, {lua_num(h)}"
             args_outline = (f"{x}, {y}, {lua_num(max(0, w - RECT_OUTLINE_EXTRA))}, "

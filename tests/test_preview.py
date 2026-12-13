@@ -133,7 +133,10 @@ def test_triangle_and_circle_fill_are_hard_and_inside():
 
 
 def test_circles_are_polygons_and_segment_rule():
-    assert circle_segments(2) == 8 and circle_segments(20) == 12 and circle_segments(45) == 27
+    assert circle_segments(2) == 16 and circle_segments(15) == 32
+    for r in range(1, 200):
+        n = circle_segments(r)
+        assert n % 4 == 0 and n >= 16
 
 
 def test_text_cells_and_lowercase_as_uppercase():
@@ -163,3 +166,33 @@ def test_calibration_script_runs_under_game_rules_and_renders():
     data, w, h = render(calls, 288, 160)
     assert (w, h) == (288, 160) and len(data) == 288 * 160 * 4
     assert any(data[i:i + 3] != b"\x00\x00\x00" for i in range(0, len(data), 4))
+
+
+def _circle_pixels(size, fill=None):
+    obj = {"kind": "circle", "x": 1, "y": 1, "w": size, "h": size, "color": "#FFFFFF", "stroke": "#FFFFFF", "fill": fill}
+    data, w, h = render(draw_calls([obj]), size + 2, size + 2)
+    fb = Framebuffer(size + 2, size + 2); fb.px[:] = data
+    return fb, {(x, y) for x in range(size + 2) for y in range(size + 2) if fb.get_pixel(x, y) == (255, 255, 255)}
+
+
+@pytest.mark.parametrize("size", [8, 15, 16, 24, 30, 31, 48])
+def test_circle_outline_fits_box_exactly_and_is_symmetric(size):
+    fb, lit = _circle_pixels(size)
+    assert (min(x for x, _ in lit), max(x for x, _ in lit)) == (1, size)      # largura exata = size
+    assert (min(y for _, y in lit), max(y for _, y in lit)) == (1, size)
+    flip_x = {(size + 1 - x, y) for x, y in lit}
+    flip_y = {(x, size + 1 - y) for x, y in lit}
+    # simétrico (empates do Bresenham em linhas espelhadas podem trocar poucos pixels)
+    assert len(lit & flip_x) / len(lit) >= 0.75 and len(lit & flip_y) / len(lit) >= 0.75
+
+
+def test_filled_circle_stays_inside_outline_and_is_symmetric():
+    fb, lit = _circle_pixels(30, fill="#808080")
+    grey = {(x, y) for x in range(32) for y in range(32) if fb.get_pixel(x, y) == (128, 128, 128)}
+    assert grey and all(1 <= x <= 30 and 1 <= y <= 30 for x, y in grey)
+    assert grey == {(31 - x, y) for x, y in grey} == {(x, 31 - y) for x, y in grey}
+    # sem buracos escuros dentro do disco (a linha do contorno cobre a fronteira)
+    cx = cy = 15.5
+    holes = [(x, y) for x in range(1, 31) for y in range(1, 31)
+             if (x + .5 - 16) ** 2 + (y + .5 - 16) ** 2 < 13 ** 2 and fb.get_pixel(x, y) == (0, 0, 0)]
+    assert holes == []

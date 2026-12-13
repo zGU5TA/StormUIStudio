@@ -110,7 +110,7 @@ def test_shapes_and_line_still_work():
             {"kind": "line", "x": 4, "y": 4, "x2": 10, "y2": 6, "color": "#FFFFFF", "stroke": "#FFFFFF"}]
     calls, _ = run_lua(compile_lua(objs)[0])
     assert ["drawRectF", 8, 8, 16, 8] in calls and ["drawRect", 8, 8, 15, 7] in calls
-    assert ["drawCircle", 52, 20, 12] in calls and not calls_named(calls, "drawCircleF")
+    assert ["drawCircle", 51.5, 19.5, 11.5] in calls and not calls_named(calls, "drawCircleF")
     assert ["drawLine", 4, 4, 14, 10] in calls
 
 

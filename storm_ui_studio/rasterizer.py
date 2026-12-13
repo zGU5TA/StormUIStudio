@@ -8,7 +8,7 @@ Convenções (todas num só lugar para serem calibradas com docs/calibracao):
 * pixel (i, j) cobre [i, i+1) × [j, j+1); regra de preenchimento = centro do pixel;
 * drawRect: contorno de 1 px que ocupa (w+RECT_OUTLINE_EXTRA)×(h+RECT_OUTLINE_EXTRA);
 * drawCircle/drawCircleF: o jogo desenha polígonos, não círculos perfeitos — aqui um
-  polígono com max(CIRCLE_MIN_SEGMENTS, round(r*CIRCLE_SEGMENTS_PER_RADIUS)) lados;
+  polígono com max(16, 4*round(r*2/4)) lados (múltiplo de 4);
 * drawLine: Bresenham entre os pontos arredondados (extremos inclusos);
 * drawText: glifos 4×5 com avanço de 5 px, canto superior esquerdo em (x, y).
 Detalhes que dependem da GPU/driver no jogo (arredondamento de formas preenchidas) não
@@ -23,8 +23,10 @@ except ImportError:
     from pixelfont import glyph, CHAR_W
     from components import RECT_OUTLINE_EXTRA
 
-CIRCLE_MIN_SEGMENTS = 8
-CIRCLE_SEGMENTS_PER_RADIUS = 0.6
+# Polígono com nº de lados múltiplo de 4 (simétrico nos 4 quadrantes, vértices nos pontos
+# cardeais): ~2 lados por pixel de raio, no mínimo 16. Valores ASSUMIDOS: calibrar no jogo.
+CIRCLE_MIN_SEGMENTS = 16
+CIRCLE_SEGMENTS_PER_RADIUS = 2.0
 
 
 def _round(v):
@@ -32,7 +34,7 @@ def _round(v):
 
 
 def circle_segments(r):
-    return max(CIRCLE_MIN_SEGMENTS, _round(abs(r) * CIRCLE_SEGMENTS_PER_RADIUS))
+    return max(CIRCLE_MIN_SEGMENTS, 4 * _round(abs(r) * CIRCLE_SEGMENTS_PER_RADIUS / 4))
 
 
 def circle_points(cx, cy, r):

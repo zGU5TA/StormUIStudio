@@ -9,6 +9,15 @@ CHAR_H = 5
 # O gerador de Lua emite w-EXTRA / h-EXTRA para que o contorno ocupe exatamente w×h.
 RECT_OUTLINE_EXTRA = 1
 
+def circle_outline_args(x, y, w, h):
+    """(cx, cy, r) do CONTORNO de um círculo para ele ocupar exatamente w×h pixels.
+    Os pixels vão de x a x+w-1, então o centro é x+(w-1)/2 e o raio (min(w,h)-1)/2
+    (mesma convenção de RECT_OUTLINE_EXTRA do retângulo). O preenchimento usa o
+    centro geométrico x+w/2 e raio min(w,h)/2."""
+    e = RECT_OUTLINE_EXTRA
+    return x + (w - e) / 2, y + (h - e) / 2, max(0.0, (min(w, h) - e) / 2)
+
+
 CHANNEL_KINDS = ("value", "progress", "gauge")      # objetos ligados a um canal Composite
 RESIZABLE_KINDS = ("rect", "circle", "progress", "gauge")
 VALUE_ALIGNS = ("left", "center", "right")
