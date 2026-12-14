@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.11.0 — Menu de contexto, atalhos, seleção múltipla e bloqueio
+- **Menu de contexto** (botão direito): Duplicar, Copiar, Recortar, Colar, Excluir, Inverter horizontal/vertical,
+  Trazer para frente, Enviar para trás, Bloquear/Desbloquear, Selecionar tudo; com os atalhos exibidos e itens
+  desativados conforme a seleção. Botão direito em objeto não selecionado o seleciona; em objeto já selecionado
+  preserva a seleção; em área vazia só aparecem Colar e Selecionar tudo.
+- **Atalhos:** Ctrl+C / V / X / D / A, Delete, Ctrl+Z / Y (já existiam), Ctrl+L (bloquear), Ctrl+] / Ctrl+[
+  (frente/trás), setas movem 1 px e Shift+setas 10 px (sem encaixe). Valem só com o foco na área de edição ou na
+  lista de camadas: não interferem na digitação dos campos (testado).
+- **Seleção múltipla real:** Ctrl+A / retângulo de seleção; arrastar move todos os desbloqueados; o painel de
+  Propriedades mostra "N objetos selecionados" (somente informativo).
+- **Copiar/colar/duplicar** preservam todas as propriedades, criam objetos independentes (cópia profunda, novo
+  identificador interno), deslocam ~8 px (múltiplo da grade; colar de novo desloca mais) e entram no topo.
+  A área de transferência do sistema recebe um JSON próprio, então dá para colar entre janelas.
+- **Inverter** dentro da própria área do objeto: linha troca as extremidades; medidor espelha o ângulo inicial e
+  a direção; barra de progresso ganha a opção `reverse` (cresce do lado oposto; também no Lua); retângulo/círculo
+  são simétricos (nada muda); texto/valor não invertem (item desativado).
+- **Bloquear:** objeto bloqueado não move, não redimensiona, não é excluído/recortado/invertido/deslocado pelas
+  setas e tem o painel desativado; ainda pode ser copiado, duplicado (a cópia nasce desbloqueada) e reordenado.
+  Marcado com 🔒 nas camadas; salvo no projeto (`locked`, opcional: projetos antigos abrem desbloqueados).
+- Cada comando é um passo próprio de desfazer/refazer.
+- Refatoração: `MainWindow._item_from_object` (criar item a partir de dicionário) é usada ao abrir projeto,
+  desfazer e colar; `EditorScene.item_to_dict` ao salvar, copiar e duplicar. Lógica pura em `edit_ops.py`.
+- Testes: 490 (+1 ignorado).
+
 ## 0.10.0 — Borda configurável e preenchimento sempre dentro da borda
 - **Espessura da borda** (0–16 px) para retângulo, círculo e barra de progresso; **espessura da linha** (1–16 px).
   0 = sem borda. A borda cresce para dentro da caixa do objeto (a caixa nunca aumenta).

@@ -79,12 +79,15 @@ def _progress(o, ind):
     if o.get("fill"):
         out += [f"{ind}    {set_color(o['fill'])}", f"{ind}    screen.drawRectF({X}, {Y}, {W}, {H})"]
     out.append(f"{ind}    {set_color(o.get('color'), '#69D9F4')}")
+    rev = bool(ex.get("reverse"))
     if ex["orientation"] == "vertical":
         out.append(f"{ind}    local n = math.floor({H} * p + 0.5)")
-        out.append(f"{ind}    if n > 0 then screen.drawRectF({X}, {lua_num(y + h)} - n, {W}, n) end")
+        top = Y if rev else f"{lua_num(y + h)} - n"          # invertido: cresce de cima para baixo
+        out.append(f"{ind}    if n > 0 then screen.drawRectF({X}, {top}, {W}, n) end")
     else:
         out.append(f"{ind}    local n = math.floor({W} * p + 0.5)")
-        out.append(f"{ind}    if n > 0 then screen.drawRectF({X}, {Y}, n, {H}) end")
+        left = f"{lua_num(x + w)} - n" if rev else X         # invertido: cresce da direita para a esquerda
+        out.append(f"{ind}    if n > 0 then screen.drawRectF({left}, {Y}, n, {H}) end")
     t = normalize_stroke_w(o.get("stroke_w", 1), "progress")
     if t >= 1:
         out.append(f"{ind}    {set_color(o.get('stroke') or o.get('color'), '#69D9F4')}")

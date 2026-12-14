@@ -98,7 +98,7 @@ def default_extra(kind):
             "preview": 0.0,
         }
     if kind == "progress":
-        return {"min": 0.0, "max": 100.0, "preview": 60.0, "orientation": "horizontal"}
+        return {"min": 0.0, "max": 100.0, "preview": 60.0, "orientation": "horizontal", "reverse": False}
     if kind == "gauge":
         return {"min": 0.0, "max": 100.0, "preview": 60.0, "thickness": 4.0,
                 "start_deg": GAUGE_START_DEG, "sweep_deg": GAUGE_SWEEP_DEG, "direction": "cw"}

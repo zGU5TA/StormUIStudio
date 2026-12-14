@@ -16,6 +16,7 @@ Versão atual: ver `APP_VERSION` em `storm_ui_studio/main.py` e `CHANGELOG.md`.
 | `lua_gen.py` | Gera Lua: `block_code`, `compile_lua` (1 bloco), `compile_blocks` (vários) | não |
 | `preview.py` | `draw_calls()`: as MESMAS chamadas `screen.*` do Lua, em Python | não |
 | `rasterizer.py` + `pixelfont.py` | Rasteriza as chamadas em pixels duros (tela pixelada do jogo) | não |
+| `edit_ops.py` | Copiar/colar/duplicar, inverter, área de transferência (puro) | não |
 | `guide.py` | Texto do Guia de Montagem | não |
 | `tests/` | pytest; `lua_harness.py` executa o Lua com `lupa` sob regras do jogo | — |
 | `docs/STORMWORKS_NOTES.md`, `docs/calibracao/` | Pesquisa do jogo e script de calibração | — |

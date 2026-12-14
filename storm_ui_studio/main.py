@@ -1,13 +1,13 @@
 import sys, json, math
 from pathlib import Path
-from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, QTimer
+from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, QTimer, Signal
 from PySide6.QtGui import (QAction, QColor, QBrush, QPen, QFont, QPainter, QPainterPath, QImage,
                            QKeySequence, QShortcut, QPixmap, QIcon)
 from PySide6.QtWidgets import (
-    QInputDialog,
+    QInputDialog, QMenu,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QPushButton, QToolButton, QButtonGroup, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
-    QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QDockWidget,
+    QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QGraphicsItem, QDockWidget,
     QLineEdit, QSpinBox, QComboBox, QColorDialog, QFileDialog, QMessageBox,
     QLabel, QToolBar, QStatusBar, QGroupBox, QDoubleSpinBox, QListWidget, QListWidgetItem, QAbstractItemView
 )
@@ -23,6 +23,7 @@ try:  # execução como pacote (python -m storm_ui_studio.main)
         fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w)
     from storm_ui_studio.lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from storm_ui_studio.guide import wiring_guide
+    from storm_ui_studio import edit_ops
     from storm_ui_studio.preview import draw_calls
     from storm_ui_studio.rasterizer import render as render_pixels
 except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyInstaller
@@ -36,11 +37,12 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
         fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w)
     from lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from guide import wiring_guide
+    import edit_ops
     from preview import draw_calls
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.10.0"
+APP_VERSION = "0.11.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -52,6 +54,8 @@ ROLE_VISIBLE = 6
 ROLE_STROKE = 7
 ROLE_FILL = 8
 ROLE_STROKE_W = 9      # espessura da borda/linha (0 = sem borda)
+ROLE_LOCKED = 10       # objeto bloqueado (não move, não redimensiona, não exclui)
+ROLE_UID = 11          # identificação interna única (não é salva no projeto)
 
 
 class GameTextItem(QGraphicsTextItem):
@@ -262,6 +266,8 @@ class EditorScene(QGraphicsScene):
         self._place_initial(item, snap)
         self.addItem(item)
         self.clearSelection()
+        EditorScene._uid_counter += 1
+        item.setData(ROLE_UID, EditorScene._uid_counter)
         item.setSelected(True)
         return item
 
@@ -286,12 +292,29 @@ class EditorScene(QGraphicsScene):
                 r.width(), r.height(), self.screen_w, self.screen_h, snap=snap, grid=self.grid_size)
             item.setPos(x, y)
 
+    _uid_counter = 0
+
+    def set_locked(self, item, locked):
+        item.setData(ROLE_LOCKED, bool(locked))
+        item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not locked)
+
+    @staticmethod
+    def is_locked(item):
+        return bool(item.data(ROLE_LOCKED))
+
     def exportable_items(self, include_hidden=False):
         result = []
         for item in sorted(self.items(), key=lambda it: it.zValue()):
             kind = item.data(ROLE_KIND)
             if not kind or (not include_hidden and not item.isVisible()):
                 continue
+            result.append(self.item_to_dict(item))
+        return result
+
+    def item_to_dict(self, item):
+        """Objeto exportável (dicionário) de UM item; é a base de salvar, copiar e duplicar."""
+        if True:
+            kind = item.data(ROLE_KIND)
             p = item.pos()
             d = {"kind": kind, "x": round(p.x(), 2), "y": round(p.y(), 2),
                  "color": item.data(ROLE_COLOR) or "#FFFFFF",
@@ -312,10 +335,13 @@ class EditorScene(QGraphicsScene):
             if kind == "line":
                 l = item.line()
                 d["x2"], d["y2"] = round(l.x2(),2), round(l.y2(),2)
-            result.append(d)
-        return result
+            if self.is_locked(item):
+                d["locked"] = True
+            return d
 
 class CanvasView(QGraphicsView):
+    nudgeRequested = Signal(int, int)
+    contextRequested = Signal(object, object)    # (posição global, objeto sob o cursor ou None)
     HANDLE_RADIUS = 6
     MARGIN = 16  # folga (px de cena) ao redor do monitor na área rolável
     COLOR_OUTSIDE = QColor("#202833")
@@ -426,33 +452,59 @@ class CanvasView(QGraphicsView):
         painter.drawRect(screen)
         painter.restore()
 
-        item = self._selected_item()
-        if item is None or not item.data(ROLE_KIND) or not item.isVisible():
-            return
-        if not isinstance(item, (QGraphicsRectItem, QGraphicsEllipseItem, QGraphicsTextItem)):
-            return
-        painter.save()
-        painter.resetTransform()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        bounds = self._item_scene_rect(item)
-        top_left = self.mapFromScene(bounds.topLeft())
-        bottom_right = self.mapFromScene(bounds.bottomRight())
-        painter.setPen(QPen(QColor("#55B8FF"), 1, Qt.PenStyle.DashLine))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
         from PySide6.QtCore import QRect
-        painter.drawRect(QRect(top_left, bottom_right))
-        painter.setPen(QPen(QColor("#0D2433"), 1))
-        painter.setBrush(QBrush(QColor("#EAF6FF")))
-        if self._resizable(item):  # texto tem tamanho fixo no jogo: sem alças
-            for point in self._handle_points(item).values():
-                center = self.mapFromScene(point)
-                painter.drawRect(center.x() - 4, center.y() - 4, 8, 8)
-        painter.restore()
+        selected = [it for it in self.scene().selectedItems()
+                    if it.data(ROLE_KIND) and it.isVisible()
+                    and isinstance(it, (QGraphicsRectItem, QGraphicsEllipseItem, QGraphicsTextItem))]
+        single = len(selected) == 1
+        for item in selected:
+            painter.save()
+            painter.resetTransform()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            bounds = self._item_scene_rect(item)
+            top_left = self.mapFromScene(bounds.topLeft())
+            bottom_right = self.mapFromScene(bounds.bottomRight())
+            locked = EditorScene.is_locked(item)
+            painter.setPen(QPen(QColor("#F0B35A" if locked else "#55B8FF"), 1, Qt.PenStyle.DashLine))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRect(top_left, bottom_right))
+            painter.setPen(QPen(QColor("#0D2433"), 1))
+            painter.setBrush(QBrush(QColor("#EAF6FF")))
+            if single and not locked and self._resizable(item):  # texto: tamanho fixo; bloqueado: sem alças
+                for point in self._handle_points(item).values():
+                    center = self.mapFromScene(point)
+                    painter.drawRect(center.x() - 4, center.y() - 4, 8, 8)
+            painter.restore()
 
     # ------------------------------------------------ seleção / alças
     def _selected_item(self):
-        selected = self.scene().selectedItems()
-        return selected[0] if selected else None
+        """O item selecionado, só quando há exatamente um (alças de redimensionar)."""
+        selected = [it for it in self.scene().selectedItems() if it.data(ROLE_KIND)]
+        return selected[0] if len(selected) == 1 else None
+
+    def object_at(self, view_pos):
+        hit = self.itemAt(view_pos)
+        while hit is not None and not hit.data(ROLE_KIND):
+            hit = hit.parentItem()
+        return hit
+
+    def contextMenuEvent(self, event):
+        self.contextRequested.emit(event.globalPos(), self.object_at(event.pos()))
+        event.accept()
+
+    ARROW_KEYS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1),
+                  Qt.Key.Key_Down: (0, 1)}
+
+    def keyPressEvent(self, event):
+        """Setas movem 1 px; Shift+setas movem 10 px (sem encaixe: ajuste fino)."""
+        if event.key() in self.ARROW_KEYS and not (event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)):
+            step = 10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+            dx, dy = self.ARROW_KEYS[event.key()]
+            self.nudgeRequested.emit(dx * step, dy * step)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     @staticmethod
     def _item_scene_rect(item):
@@ -473,7 +525,7 @@ class CanvasView(QGraphicsView):
         item = self._selected_item()
         if item is None or not item.data(ROLE_KIND) or not item.isVisible():
             return None
-        if not self._resizable(item):
+        if not self._resizable(item) or EditorScene.is_locked(item):
             return None
         for name, point in self._handle_points(item).items():
             view_point = self.mapFromScene(point)
@@ -521,9 +573,10 @@ class CanvasView(QGraphicsView):
             hit = hit.parentItem()
         if hit is None:
             return
-        selected = [it for it in self.scene().selectedItems() if it.data(ROLE_KIND)]
+        selected = [it for it in self.scene().selectedItems()
+                    if it.data(ROLE_KIND) and not EditorScene.is_locked(it)]
         if hit not in selected:
-            return
+            return                      # objeto bloqueado (ou fora da seleção): não arrasta
         self._drag_items = [(it, QPointF(it.pos())) for it in selected]
         self._drag_anchor = QPointF(hit.pos())
         self._drag_press = self.mapToScene(view_pos)
@@ -767,14 +820,24 @@ class Inspector(QWidget):
             if fill: self._row_label(self.fill_btn, fill)
             self._row_label(self.text, "Rótulo" if kind == "value" else "Texto")
 
+    def set_multi(self, count):
+        """Várias seleções: o painel só informa; edições são feitas por comandos (mover, inverter...)."""
+        self.current = None
+        self.setEnabled(False)
+        self.name.setText(f"{count} objetos selecionados")
+        self._show_rows(None)
+
     def set_item(self, item):
         self.current = None
+        self.setEnabled(True)
         if not item or not item.data(ROLE_KIND):
             self.name.setText("Selecione um objeto")
             self._show_rows(None)
             return
         kind = item.data(ROLE_KIND)
-        self.name.setText(f"Objeto: {item.data(ROLE_LAYER_NAME) or kind}")
+        locked = bool(item.data(ROLE_LOCKED))
+        self.name.setText(f"Objeto: {item.data(ROLE_LAYER_NAME) or kind}" + ("  🔒 bloqueado" if locked else ""))
+        self.setEnabled(not locked)
         self._show_rows(kind)
         for w in self._inputs:
             w.blockSignals(True)
@@ -993,6 +1056,8 @@ class MainWindow(QMainWindow):
         self.layer_down_btn = QPushButton("↓")
         self.layer_visibility_btn = QPushButton("Ocultar")
         self.layer_rename_btn = QPushButton("Renomear")
+        self.layer_lock_btn = QPushButton("Bloquear")
+        self.layer_lock_btn.clicked.connect(self.toggle_lock_selected)
         self.layer_up_btn.clicked.connect(lambda: self.move_layer(-1))
         self.layer_down_btn.clicked.connect(lambda: self.move_layer(1))
         self.layer_visibility_btn.clicked.connect(self.toggle_layer_visibility)
@@ -1002,6 +1067,7 @@ class MainWindow(QMainWindow):
             layer_buttons.addWidget(btn)
         right.addLayout(layer_buttons)
         right.addWidget(self.layer_visibility_btn)
+        right.addWidget(self.layer_lock_btn)
         right.addWidget(self.layer_rename_btn)
         right.addStretch()
         right_widget = QWidget(); right_widget.setLayout(right); right_widget.setMinimumWidth(230); right_widget.setMaximumWidth(290)
@@ -1009,6 +1075,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.scene.selectionChanged.connect(self.selection_changed)
+        self.view.contextRequested.connect(self.show_context_menu)
+        self.view.nudgeRequested.connect(self.nudge)
+        self.install_edit_shortcuts()
         self.scene.changed.connect(lambda *_: self.update_status())
         self.scene.changed.connect(lambda *_: self.inspector.sync_position())
         self.scene.changed.connect(lambda *_: self.schedule_history())
@@ -1059,21 +1128,236 @@ class MainWindow(QMainWindow):
         fit_action.triggered.connect(self.view.fit_screen)
         tb.addAction(fit_action)
 
-    def delete_selected(self):
-        """Exclui os objetos selecionados (atalho Delete / botão Excluir). Desfazer restaura."""
+    # ------------------------------------------------------------------
+    # Comandos de edição: o menu de contexto, os atalhos e os botões chamam ESTES métodos.
+    # ------------------------------------------------------------------
+    _clipboard = None          # lista de objetos copiados (reserva se a área de transferência do sistema falhar)
+    _paste_count = 0
+
+    def selected_objects(self):
         items = [it for it in self.scene.selectedItems() if it.data(ROLE_KIND)]
+        return sorted(items, key=lambda it: it.zValue())
+
+    def editable_selected(self):
+        return [it for it in self.selected_objects() if not EditorScene.is_locked(it)]
+
+    def _commit(self, message=None):
+        """Fecha um comando: atualiza a interface e registra UM passo no desfazer."""
+        self.view._drag_items = []
+        self.view._dragging = False
+        self.refresh_layers()
+        self.update_status()
+        self.view.viewport().update()
+        self._history_timer.stop()
+        self.capture_history()
+        if message:
+            self.statusBar().showMessage(message, 3000)
+
+    def _select_items(self, items):
+        self.scene.blockSignals(True)
+        self.scene.clearSelection()
+        for it in items:
+            it.setSelected(True)
+        self.scene.blockSignals(False)
+        self.selection_changed()
+
+    def copy_selected(self):
+        items = self.selected_objects()
         if not items:
+            return False
+        objs = [edit_ops.clone(self.scene.item_to_dict(it)) for it in items]
+        self._clipboard = objs
+        self._paste_count = 0
+        QApplication.clipboard().setText(edit_ops.dump(objs))
+        self.statusBar().showMessage(f"{len(objs)} objeto(s) copiado(s).", 3000)
+        return True
+
+    def cut_selected(self):
+        items = self.editable_selected()
+        if not items:
+            return
+        if len(items) != len(self.selected_objects()):
+            self.statusBar().showMessage("Objetos bloqueados não podem ser recortados.", 3000)
+            return
+        self.copy_selected()
+        self.delete_selected()
+
+    def _clipboard_objects(self):
+        objs = edit_ops.load(QApplication.clipboard().text())
+        return objs if objs else self._clipboard
+
+    def can_paste(self):
+        return bool(self._clipboard_objects())
+
+    def _spawn(self, objs, dx, dy):
+        """Cria cópias independentes (sem referências compartilhadas), acima de tudo, e as seleciona."""
+        top = max([it.zValue() for it in self.scene.items() if it.data(ROLE_KIND)] or [0])
+        new = []
+        warnings = []
+        for i, o in enumerate(objs):
+            c = edit_ops.offset(o, dx, dy)
+            c.pop("locked", None)                   # a cópia nasce desbloqueada
+            c["z"] = top + 1 + i
+            c["visible"] = True
+            item = self._item_from_object(c, PROJECT_FORMAT_VERSION, warnings)
+            if item is not None:
+                new.append(item)
+        self._select_items(new)
+        return new
+
+    def paste(self):
+        objs = self._clipboard_objects()
+        if not objs:
+            return []
+        self._paste_count += 1
+        step = edit_ops.paste_step(self.scene.grid_size) * self._paste_count
+        new = self._spawn(objs, step, step)
+        self._commit(f"{len(new)} objeto(s) colado(s).")
+        return new
+
+    def duplicate_selected(self):
+        items = self.selected_objects()
+        if not items:
+            return []
+        objs = [self.scene.item_to_dict(it) for it in items]
+        step = edit_ops.paste_step(self.scene.grid_size)
+        new = self._spawn(objs, step, step)
+        self._commit(f"{len(new)} objeto(s) duplicado(s).")
+        return new
+
+    def delete_selected(self):
+        """Exclui os objetos selecionados (Delete / botão Excluir). Bloqueados são preservados."""
+        selected = self.selected_objects()
+        items = [it for it in selected if not EditorScene.is_locked(it)]
+        if not items:
+            if selected:
+                self.statusBar().showMessage("Objetos bloqueados não podem ser excluídos.", 3000)
             return
         self.view._drag_items = []
         self.view._dragging = False
         for item in items:
             self.scene.removeItem(item)
         self.inspector.set_item(None)
-        self.refresh_layers()
-        self.update_status()
-        self.schedule_history()
+        self._commit(f"{len(items)} objeto(s) excluído(s).")
+
+    def select_all(self):
+        self._select_items([it for it in self.scene.items() if it.data(ROLE_KIND) and it.isVisible()])
+
+    def flip_selected(self, axis):
+        count = 0
+        for item in self.editable_selected():
+            d = self.scene.item_to_dict(item)
+            if not edit_ops.can_flip(d["kind"], axis):
+                continue
+            changes = edit_ops.flip_changes(d, axis)
+            if not changes:
+                continue
+            self._apply_changes(item, changes)
+            count += 1
+        self.selection_changed()
+        self._commit("Objeto(s) invertido(s)." if count else None)
+        return count
+
+    def _apply_changes(self, item, changes):
+        if "x" in changes or "y" in changes:
+            item.setPos(changes.get("x", item.pos().x()), changes.get("y", item.pos().y()))
+        if "x2" in changes or "y2" in changes:
+            l = item.line()
+            item.setLine(0, 0, changes.get("x2", l.x2()), changes.get("y2", l.y2()))
+        if "extra" in changes:
+            item.setData(ROLE_EXTRA, changes["extra"])
+
+    def bring_to_front(self):
+        items = self.selected_objects()
+        if not items:
+            return
+        others = [it.zValue() for it in self.scene.items() if it.data(ROLE_KIND) and it not in items]
+        top = max(others or [0])
+        for i, it in enumerate(items):
+            it.setZValue(top + 1 + i)
+        self._commit()
+
+    def send_to_back(self):
+        items = self.selected_objects()
+        if not items:
+            return
+        others = [it.zValue() for it in self.scene.items() if it.data(ROLE_KIND) and it not in items]
+        bottom = min(others or [0])
+        for i, it in enumerate(items):
+            it.setZValue(bottom - len(items) + i)
+        self._commit()
+
+    def toggle_lock_selected(self):
+        items = self.selected_objects()
+        if not items:
+            return
+        lock = any(not EditorScene.is_locked(it) for it in items)
+        for it in items:
+            self.scene.set_locked(it, lock)
+        self.selection_changed()
+        self._commit("Objeto(s) bloqueado(s)." if lock else "Objeto(s) desbloqueado(s).")
+
+    def nudge(self, dx, dy):
+        items = self.editable_selected()
+        if not items:
+            return
+        for it in items:
+            it.setPos(it.pos().x() + dx, it.pos().y() + dy)
+        self.inspector.sync_position()
         self.view.viewport().update()
-        self.statusBar().showMessage(f"{len(items)} objeto(s) excluído(s).", 3000)
+        self.schedule_history()          # várias setas seguidas viram um único passo
+
+    # ------------------------------------------------------ menu de contexto
+    def context_menu(self, hit=None):
+        """Monta o menu conforme o objeto sob o cursor e a seleção atual (sem executar nada)."""
+        if hit is not None and hit.data(ROLE_KIND) and hit not in self.scene.selectedItems():
+            self._select_items([hit])          # botão direito num objeto não selecionado o seleciona
+        sel = self.selected_objects()
+        editable = self.editable_selected()
+        menu = QMenu(self)
+        def add(label, shortcut, fn, enabled=True):
+            act = menu.addAction(f"{label}\t{shortcut}" if shortcut else label)
+            act.setEnabled(bool(enabled))
+            act.triggered.connect(lambda _=False, f=fn: f())
+            return act
+        if sel:
+            add("Duplicar", "Ctrl+D", self.duplicate_selected)
+            add("Copiar", "Ctrl+C", self.copy_selected)
+            add("Recortar", "Ctrl+X", self.cut_selected, editable and len(editable) == len(sel))
+        add("Colar", "Ctrl+V", self.paste, self.can_paste())
+        if sel:
+            add("Excluir", "Delete", self.delete_selected, editable)
+            menu.addSeparator()
+            flip_h = [it for it in editable if edit_ops.can_flip(it.data(ROLE_KIND), "h")]
+            flip_v = [it for it in editable if edit_ops.can_flip(it.data(ROLE_KIND), "v")]
+            add("Inverter horizontalmente", "", lambda: self.flip_selected("h"), flip_h)
+            add("Inverter verticalmente", "", lambda: self.flip_selected("v"), flip_v)
+            menu.addSeparator()
+            add("Trazer para frente", "Ctrl+]", self.bring_to_front)
+            add("Enviar para trás", "Ctrl+[", self.send_to_back)
+            menu.addSeparator()
+            all_locked = all(EditorScene.is_locked(it) for it in sel)
+            add("Desbloquear" if all_locked else "Bloquear", "Ctrl+L", self.toggle_lock_selected)
+        else:
+            menu.addSeparator()
+        add("Selecionar tudo", "Ctrl+A", self.select_all, any(it.data(ROLE_KIND) for it in self.scene.items()))
+        return menu
+
+    def show_context_menu(self, global_pos, hit):
+        self.context_menu(hit).exec(global_pos)
+
+    def install_edit_shortcuts(self):
+        """Atalhos só valem com o foco na área de edição ou na lista de camadas: nunca roubam
+        teclas dos campos de texto/número do painel de propriedades."""
+        keys = [("Ctrl+C", self.copy_selected), ("Ctrl+X", self.cut_selected), ("Ctrl+V", self.paste),
+                ("Ctrl+D", self.duplicate_selected), ("Ctrl+A", self.select_all),
+                ("Ctrl+L", self.toggle_lock_selected), ("Ctrl+]", self.bring_to_front),
+                ("Ctrl+[", self.send_to_back)]
+        for widget in (self.view, self.layers):
+            for seq, fn in keys:
+                sc = QShortcut(QKeySequence(seq), widget)
+                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                sc.activated.connect(fn)
 
     LIMIT_CHOICES = (4096, 8192)
 
@@ -1192,8 +1476,11 @@ class MainWindow(QMainWindow):
             self._history_restoring = False
 
     def selection_changed(self):
-        selected = self.scene.selectedItems()
-        self.inspector.set_item(selected[0] if selected else None)
+        selected = self.selected_objects()
+        if len(selected) > 1:
+            self.inspector.set_multi(len(selected))
+        else:
+            self.inspector.set_item(selected[0] if selected else None)
         self.view.viewport().update()
         self.refresh_layers(selected[0] if selected else None)
 
@@ -1211,6 +1498,8 @@ class MainWindow(QMainWindow):
             name = item.data(ROLE_LAYER_NAME) or item.data(ROLE_KIND).title()
             visible = item.isVisible()
             label = name if visible else f"◌ {name} (oculta)"
+            if EditorScene.is_locked(item):
+                label = f"🔒 {label}"
             row = QListWidgetItem(label)
             row.setData(Qt.ItemDataRole.UserRole, item)
             self.layers.addItem(row)
@@ -1218,6 +1507,7 @@ class MainWindow(QMainWindow):
                 self.layers.setCurrentItem(row)
         self.layers.blockSignals(False)
         self.layer_visibility_btn.setText("Mostrar" if current and not current.isVisible() else "Ocultar")
+        self.layer_lock_btn.setText("Desbloquear" if current is not None and EditorScene.is_locked(current) else "Bloquear")
 
     def layer_selected(self, row):
         if row < 0:
@@ -1339,6 +1629,62 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self,"Erro ao abrir projeto",str(e))
 
+    def _item_from_object(self, o, version, warnings):
+        """Cria na cena o item de um objeto exportado (usado ao abrir projeto, desfazer e colar)."""
+        kind=o["kind"]
+        item=self.scene.add_object(kind)
+        if item is None:
+            warnings.append(f"Objeto de tipo desconhecido ignorado: {kind!r}.")
+            return None
+        item.setPos(o.get("x",0),o.get("y",0))
+        item.setData(ROLE_LAYER_NAME, o.get("layer", kind.title()))
+        item.setZValue(float(o.get("z", 1)))
+        item.setVisible(bool(o.get("visible", True)))
+        c=QColor(o.get("color","#FFFFFF"))
+        item.setData(ROLE_COLOR, c.name().upper())
+        if kind in ("text","value"):
+            text=o.get("text","")
+            if kind=="value":
+                if version <= 2:
+                    try:  # projetos da v0.4 guardavam o texto de exemplo "0.0" no lugar do rótulo
+                        float(text); text="VALUE"
+                    except ValueError:
+                        pass
+                item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
+                item.setData(ROLE_EXTRA,merged_extra("value",o.get("extra")))
+            item.setPlainText(text)
+            item.setData(ROLE_TEXT,text)
+            item.setDefaultTextColor(c)
+            item.refresh()  # "font_size" de projetos antigos é ignorado: no jogo a fonte é fixa
+        elif kind in ("progress","gauge"):
+            item.setRect(0,0,o.get("w",64 if kind=="progress" else 48),o.get("h",16 if kind=="progress" else 48))
+            item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
+            item.setData(ROLE_EXTRA,merged_extra(kind,o.get("extra")))
+            stroke=o.get("stroke")
+            item.setData(ROLE_STROKE, QColor(stroke).name().upper() if stroke and kind=="progress" else None)
+            if kind=="progress": item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),kind))
+            fill=o.get("fill")
+            item.setData(ROLE_FILL, QColor(fill).name().upper() if fill else None)
+        elif kind in ("rect","filled_rect","circle"):
+            item.setData(ROLE_KIND, "rect" if kind=="filled_rect" else kind)
+            stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
+            fill_value=o.get("fill")
+            if kind=="filled_rect" and not fill_value: fill_value=o.get("color","#1B3038")
+            item.setData(ROLE_STROKE, stroke.name().upper())
+            item.setData(ROLE_FILL, fill_value)
+            item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),"rect"))
+            item.setRect(0,0,o.get("w",24),o.get("h",24))
+            item.setPen(QPen(stroke,1))
+            item.setBrush(QBrush(QColor(fill_value)) if fill_value else QBrush(Qt.BrushStyle.NoBrush))
+        elif kind=="line":
+            stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
+            item.setData(ROLE_STROKE, stroke.name().upper())
+            item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),"line"))
+            item.setLine(0,0,o.get("x2",40),o.get("y2",0))
+            item.setPen(QPen(stroke,1))
+        self.scene.set_locked(item, bool(o.get("locked", False)))
+        return item
+
     def load_project_data(self, data):
         """Reconstrói cena, resolução e camadas a partir de um dicionário .suis.
         Também é usado por desfazer/refazer. Retorna uma lista de avisos."""
@@ -1350,57 +1696,7 @@ class MainWindow(QMainWindow):
         self.set_resolution(w,h)
         self.set_limit(data.get("block_limit", DEFAULT_LIMIT))
         for o in data.get("objects",[]):
-            kind=o["kind"]
-            item=self.scene.add_object(kind)
-            if item is None:
-                warnings.append(f"Objeto de tipo desconhecido ignorado: {kind!r}.")
-                continue
-            item.setPos(o.get("x",0),o.get("y",0))
-            item.setData(ROLE_LAYER_NAME, o.get("layer", kind.title()))
-            item.setZValue(float(o.get("z", 1)))
-            item.setVisible(bool(o.get("visible", True)))
-            c=QColor(o.get("color","#FFFFFF"))
-            item.setData(ROLE_COLOR, c.name().upper())
-            if kind in ("text","value"):
-                text=o.get("text","")
-                if kind=="value":
-                    if data.get("version", 2) <= 2:
-                        try:  # projetos da v0.4 guardavam o texto de exemplo "0.0" no lugar do rótulo
-                            float(text); text="VALUE"
-                        except ValueError:
-                            pass
-                    item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
-                    item.setData(ROLE_EXTRA,merged_extra("value",o.get("extra")))
-                item.setPlainText(text)
-                item.setData(ROLE_TEXT,text)
-                item.setDefaultTextColor(c)
-                item.refresh()  # "font_size" de projetos antigos é ignorado: no jogo a fonte é fixa
-            elif kind in ("progress","gauge"):
-                item.setRect(0,0,o.get("w",64 if kind=="progress" else 48),o.get("h",16 if kind=="progress" else 48))
-                item.setData(ROLE_CHANNEL,int(o.get("channel",1)))
-                item.setData(ROLE_EXTRA,merged_extra(kind,o.get("extra")))
-                stroke=o.get("stroke")
-                item.setData(ROLE_STROKE, QColor(stroke).name().upper() if stroke and kind=="progress" else None)
-                if kind=="progress": item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),kind))
-                fill=o.get("fill")
-                item.setData(ROLE_FILL, QColor(fill).name().upper() if fill else None)
-            elif kind in ("rect","filled_rect","circle"):
-                item.setData(ROLE_KIND, "rect" if kind=="filled_rect" else kind)
-                stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
-                fill_value=o.get("fill")
-                if kind=="filled_rect" and not fill_value: fill_value=o.get("color","#1B3038")
-                item.setData(ROLE_STROKE, stroke.name().upper())
-                item.setData(ROLE_FILL, fill_value)
-                item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),"rect"))
-                item.setRect(0,0,o.get("w",24),o.get("h",24))
-                item.setPen(QPen(stroke,1))
-                item.setBrush(QBrush(QColor(fill_value)) if fill_value else QBrush(Qt.BrushStyle.NoBrush))
-            elif kind=="line":
-                stroke=QColor(o.get("stroke") or o.get("color","#69D9F4"))
-                item.setData(ROLE_STROKE, stroke.name().upper())
-                item.setData(ROLE_STROKE_W, normalize_stroke_w(o.get("stroke_w",1),"line"))
-                item.setLine(0,0,o.get("x2",40),o.get("y2",0))
-                item.setPen(QPen(stroke,1))
+            self._item_from_object(o, data.get("version", 2), warnings)
         self.scene.clearSelection()
         self.refresh_layers()
         self.update_status()

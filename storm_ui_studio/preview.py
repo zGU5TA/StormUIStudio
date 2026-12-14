@@ -121,14 +121,15 @@ def draw_calls(objects, inputs=None):
             if o.get("fill"):
                 calls += [_color(o["fill"]), ["drawRectF", x, y, W, H]]
             calls.append(_color(o.get("color"), "#69D9F4"))
+            rev = bool(ex.get("reverse"))
             if ex["orientation"] == "vertical":
                 n = math.floor(H * p + 0.5)
                 if n > 0:
-                    calls.append(["drawRectF", x, _n(float(o["y"]) + h) - n, W, n])
+                    calls.append(["drawRectF", x, y if rev else _n(float(o["y"]) + h) - n, W, n])
             else:
                 n = math.floor(W * p + 0.5)
                 if n > 0:
-                    calls.append(["drawRectF", x, y, n, H])
+                    calls.append(["drawRectF", _n(float(o["x"]) + w) - n if rev else x, y, n, H])
             t = normalize_stroke_w(o.get("stroke_w", 1), "progress")
             if t >= 1:
                 calls.append(_color(o.get("stroke") or o.get("color"), "#69D9F4"))
