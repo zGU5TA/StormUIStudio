@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0 — Painéis modulares
+- Ferramentas, Monitor, Propriedades e Camadas agora são painéis nativos do Qt (`QDockWidget`): podem ser
+  arrastados para qualquer lado, redimensionados na horizontal e na vertical, destacados em janelas flutuantes,
+  reencaixados, agrupados em abas (arraste um sobre o outro) e ocultados no X do painel.
+- Novo menu **Janela**: mostrar/ocultar cada painel e **Restaurar layout padrão**.
+- A disposição (posição, tamanho, abas, visibilidade, janela) é salva automaticamente (400 ms após cada mudança
+  e ao fechar) em `QSettings`, fora do projeto `.suis` e do desfazer. Layout salvo de versão diferente
+  (`LAYOUT_VERSION`) ou corrompido volta ao padrão sem erro. Painel flutuante fora de qualquer tela é trazido de volta.
+- A área de edição é o widget central, com tamanho mínimo 320×240: os painéis nunca a engolem.
+- O painel Propriedades rola quando fica pequeno. Resolução do monitor virou o painel "Monitor".
+- Testes: 504 (+1 ignorado): estrutura padrão, mover para todas as áreas, redimensionar, flutuar/reencaixar com
+  o editor funcionando, abas, menu Janela, persistência entre sessões, autosave, layout incompatível/corrompido,
+  resgate de painel fora da tela.
+- Não verificado: arrastar painéis com o mouse (os testes usam a API do Qt) e vários monitores no Windows real.
+
 ## 0.11.0 — Menu de contexto, atalhos, seleção múltipla e bloqueio
 - **Menu de contexto** (botão direito): Duplicar, Copiar, Recortar, Colar, Excluir, Inverter horizontal/vertical,
   Trazer para frente, Enviar para trás, Bloquear/Desbloquear, Selecionar tudo; com os atalhos exibidos e itens

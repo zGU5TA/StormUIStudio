@@ -1,10 +1,10 @@
 import sys, json, math
 from pathlib import Path
-from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, QTimer, Signal
+from PySide6.QtCore import Qt, QPointF, QPoint, QRect, QRectF, QLineF, QTimer, Signal
 from PySide6.QtGui import (QAction, QColor, QBrush, QPen, QFont, QPainter, QPainterPath, QImage,
                            QKeySequence, QShortcut, QPixmap, QIcon)
 from PySide6.QtWidgets import (
-    QInputDialog, QMenu,
+    QInputDialog, QMenu, QScrollArea, QFrame, QTabWidget,
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QPushButton, QToolButton, QButtonGroup, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
     QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QGraphicsItem, QDockWidget,
@@ -42,7 +42,7 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.11.0"
+APP_VERSION = "0.12.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -54,6 +54,7 @@ ROLE_VISIBLE = 6
 ROLE_STROKE = 7
 ROLE_FILL = 8
 ROLE_STROKE_W = 9      # espessura da borda/linha (0 = sem borda)
+LAYOUT_VERSION = 1        # mude ao alterar painéis: layouts salvos antigos são descartados
 ROLE_LOCKED = 10       # objeto bloqueado (não move, não redimensiona, não exclui)
 ROLE_UID = 11          # identificação interna única (não é salva no projeto)
 
@@ -1021,36 +1022,37 @@ class MainWindow(QMainWindow):
         self._history_timer.setSingleShot(True)
         self._history_timer.timeout.connect(self.capture_history)
 
-        central = QWidget()
-        layout = QHBoxLayout(central)
-        left = QVBoxLayout()
-        left.addWidget(QLabel("<b>Ferramentas</b>"))
+        # --- painéis (QDockWidget): arrastar, redimensionar, destacar, agrupar em abas, ocultar
+        self.view.setMinimumSize(320, 240)           # a área de edição nunca é "engolida" pelos painéis
+        self.setCentralWidget(self.view)
+        self.setDockOptions(QMainWindow.DockOption.AnimatedDocks | QMainWindow.DockOption.AllowNestedDocks
+                            | QMainWindow.DockOption.AllowTabbedDocks | QMainWindow.DockOption.GroupedDragging)
+        self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
+
+        tools = QWidget(); tl = QVBoxLayout(tools)
         for label, kind in [("Texto","text"),("Valor de sensor","value"),("Retângulo","rect"),
                             ("Círculo","circle"),("Linha","line"),
                             ("Barra de progresso","progress"),("Medidor circular","gauge")]:
             b = QPushButton(label); b.clicked.connect(lambda checked=False,k=kind:self.add_tool(k))
-            left.addWidget(b)
-        left.addSpacing(14)
-        left.addWidget(QLabel("<b>Monitor</b>"))
+            tl.addWidget(b)
+        tl.addStretch()
+
+        monitor = QWidget(); ml = QVBoxLayout(monitor)
         self.resolution = QComboBox()
         self.resolution.addItems(["32 × 32","32 × 64","32 × 96","64 × 64","64 × 96","96 × 96","160 × 96","288 × 160"])
         self.resolution.setCurrentText("288 × 160")
         self.resolution.currentTextChanged.connect(self.change_resolution)
-        left.addWidget(self.resolution)
-        left.addStretch()
-        left_widget = QWidget(); left_widget.setLayout(left); left_widget.setMaximumWidth(190)
+        ml.addWidget(self.resolution)
+        ml.addStretch()
 
-        layout.addWidget(left_widget)
-        layout.addWidget(self.view, 1)
-        right = QVBoxLayout()
-        right.addWidget(QLabel("<b>Propriedades</b>"))
-        right.addWidget(self.inspector)
-        right.addSpacing(12)
-        right.addWidget(QLabel("<b>Camadas</b>"))
+        props = QScrollArea(); props.setWidgetResizable(True); props.setFrameShape(QFrame.Shape.NoFrame)
+        props.setWidget(self.inspector)
+
+        layers = QWidget(); ll = QVBoxLayout(layers)
         self.layers = QListWidget()
         self.layers.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.layers.currentRowChanged.connect(self.layer_selected)
-        right.addWidget(self.layers, 1)
+        ll.addWidget(self.layers, 1)
         layer_buttons = QHBoxLayout()
         self.layer_up_btn = QPushButton("↑")
         self.layer_down_btn = QPushButton("↓")
@@ -1065,14 +1067,38 @@ class MainWindow(QMainWindow):
         for btn in (self.layer_up_btn, self.layer_down_btn):
             btn.setMaximumWidth(42)
             layer_buttons.addWidget(btn)
-        right.addLayout(layer_buttons)
-        right.addWidget(self.layer_visibility_btn)
-        right.addWidget(self.layer_lock_btn)
-        right.addWidget(self.layer_rename_btn)
-        right.addStretch()
-        right_widget = QWidget(); right_widget.setLayout(right); right_widget.setMinimumWidth(230); right_widget.setMaximumWidth(290)
-        layout.addWidget(right_widget)
-        self.setCentralWidget(central)
+        layer_buttons.addStretch()
+        ll.addLayout(layer_buttons)
+        ll.addWidget(self.layer_visibility_btn)
+        ll.addWidget(self.layer_lock_btn)
+        ll.addWidget(self.layer_rename_btn)
+
+        self.docks = {}
+        for key, title, widget, area, min_w in [
+                ("tools", "Ferramentas", tools, Qt.DockWidgetArea.LeftDockWidgetArea, 150),
+                ("monitor", "Monitor", monitor, Qt.DockWidgetArea.LeftDockWidgetArea, 150),
+                ("props", "Propriedades", props, Qt.DockWidgetArea.RightDockWidgetArea, 275),
+                ("layers", "Camadas", layers, Qt.DockWidgetArea.RightDockWidgetArea, 200)]:
+            dock = QDockWidget(title, self)
+            dock.setObjectName(f"dock_{key}")          # obrigatório para salvar/restaurar o layout
+            dock.setWidget(widget)
+            widget.setMinimumWidth(min_w)
+            dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+            self.addDockWidget(area, dock)
+            self.docks[key] = dock
+            dock.dockLocationChanged.connect(self.layout_changed)
+            dock.topLevelChanged.connect(self.layout_changed)
+            dock.visibilityChanged.connect(self.layout_changed)
+        self.resizeDocks([self.docks["tools"], self.docks["monitor"]], [330, 90], Qt.Orientation.Vertical)
+        self.resizeDocks([self.docks["props"], self.docks["layers"]], [430, 270], Qt.Orientation.Vertical)
+        self.resizeDocks([self.docks["tools"], self.docks["props"]], [170, 290], Qt.Orientation.Horizontal)
+        self._layout_timer = QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.timeout.connect(self.save_layout)
+        self._default_state = self.saveState(LAYOUT_VERSION)       # disposição de fábrica
+        self._default_geometry = self.saveGeometry()
+        self._layout_ready = True
+        self.create_window_menu()
 
         self.scene.selectionChanged.connect(self.selection_changed)
         self.view.contextRequested.connect(self.show_context_menu)
@@ -1086,6 +1112,77 @@ class MainWindow(QMainWindow):
         self.capture_history(force=True)
         self.setStatusBar(QStatusBar())
         self.update_status()
+
+    # ------------------------------------------------------ painéis / menu Janela
+    def create_window_menu(self):
+        menu = self.menuBar().addMenu("Janela")
+        self.window_menu = menu
+        for key in ("tools", "monitor", "props", "layers"):
+            menu.addAction(self.docks[key].toggleViewAction())      # mostrar/ocultar (nativo)
+        menu.addSeparator()
+        self.restore_layout_action = QAction("Restaurar layout padrão", self)
+        self.restore_layout_action.triggered.connect(self.restore_default_layout)
+        menu.addAction(self.restore_layout_action)
+
+    def layout_changed(self, *_):
+        if getattr(self, "_layout_ready", False):
+            self._layout_timer.start(400)           # salva sozinho, sem martelar o disco
+
+    def closeEvent(self, event):
+        self.save_layout()
+        super().closeEvent(event)
+
+    def save_layout(self):
+        if not getattr(self, "persist_settings", False):
+            return
+        st = self._settings()
+        st.setValue("layout/version", LAYOUT_VERSION)
+        st.setValue("layout/state", self.saveState(LAYOUT_VERSION))
+        st.setValue("layout/geometry", self.saveGeometry())
+        st.sync()
+
+    def load_layout(self):
+        """Restaura a disposição salva. Retorna False (e usa a padrão) se não houver ou for incompatível."""
+        st = self._settings()
+        try:
+            ok = (int(st.value("layout/version", 0)) == LAYOUT_VERSION)
+        except (TypeError, ValueError):
+            ok = False
+        state, geometry = st.value("layout/state"), st.value("layout/geometry")
+        if ok and state is not None:
+            if geometry is not None:
+                self.restoreGeometry(geometry)
+            ok = bool(self.restoreState(state, LAYOUT_VERSION))
+        else:
+            ok = False
+        if not ok:
+            self.restore_default_layout(save=False)
+        self.rescue_docks()
+        return ok
+
+    def restore_default_layout(self, save=True):
+        for dock in self.docks.values():
+            dock.setFloating(False)
+            dock.show()
+        self.restoreState(self._default_state, LAYOUT_VERSION)
+        for dock in self.docks.values():
+            dock.setFloating(False)
+            dock.show()
+        self.rescue_docks()
+        if save:
+            self.layout_changed()
+
+    def rescue_docks(self):
+        """Painéis flutuantes fora de qualquer tela (monitor removido, layout antigo) voltam à janela."""
+        screens = [s.availableGeometry() for s in QApplication.screens()] or [QRect(0, 0, 1280, 800)]
+        for dock in self.docks.values():
+            if not dock.isFloating():
+                continue
+            g = dock.frameGeometry()
+            if not any(g.intersects(r) and g.intersected(r).width() > 60 and g.intersected(r).height() > 30
+                       for r in screens):
+                top_left = self.mapToGlobal(QPoint(60, 80))
+                dock.move(top_left)
 
     def create_toolbar(self):
         tb = QToolBar("Projeto"); self.addToolBar(tb)
@@ -1739,6 +1836,7 @@ def main():
     w=MainWindow()
     w.persist_settings = True
     w.load_view_settings()
+    w.load_layout()
     w.show()
     QTimer.singleShot(0, w.view.fit_screen)  # só agora a view tem o tamanho real
     sys.exit(app.exec())
