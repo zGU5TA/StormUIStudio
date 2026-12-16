@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QPushButton, QToolButton, QButtonGroup, QGraphicsView, QGraphicsScene, QGraphicsRectItem,
     QGraphicsEllipseItem, QGraphicsLineItem, QGraphicsTextItem, QGraphicsItem, QDockWidget,
-    QLineEdit, QSpinBox, QComboBox, QColorDialog, QFileDialog, QMessageBox,
+    QBoxLayout, QLineEdit, QSpinBox, QComboBox, QColorDialog, QFileDialog, QMessageBox,
     QLabel, QToolBar, QStatusBar, QGroupBox, QDoubleSpinBox, QListWidget, QListWidgetItem, QAbstractItemView
 )
 
@@ -46,7 +46,7 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.13.0"
+APP_VERSION = "0.13.1"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -58,7 +58,7 @@ ROLE_VISIBLE = 6
 ROLE_STROKE = 7
 ROLE_FILL = 8
 ROLE_STROKE_W = 9      # espessura da borda/linha (0 = sem borda)
-LAYOUT_VERSION = 1        # mude ao alterar painéis: layouts salvos antigos são descartados
+LAYOUT_VERSION = 2        # mude ao alterar painéis: layouts salvos antigos são descartados
 ROLE_LOCKED = 10       # objeto bloqueado (não move, não redimensiona, não exclui)
 ROLE_UID = 11          # identificação interna única (não é salva no projeto)
 
@@ -1033,7 +1033,8 @@ class MainWindow(QMainWindow):
                             | QMainWindow.DockOption.AllowTabbedDocks | QMainWindow.DockOption.GroupedDragging)
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
 
-        tools = QWidget(); tl = QVBoxLayout(tools)
+        tools = QWidget(); tl = QBoxLayout(QBoxLayout.Direction.TopToBottom, tools)
+        self.tools_widget, self.tools_layout, self._tool_seps = tools, tl, []
         tl.setContentsMargins(6, 6, 6, 6); tl.setSpacing(4)
         self.tool_buttons = {}
         self._tip_style = TipDelayStyle()           # mantém referência (o Qt não assume a posse)
@@ -1042,7 +1043,7 @@ class MainWindow(QMainWindow):
         for gi, group in enumerate(TOOL_GROUPS):
             if gi:
                 sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine); sep.setFrameShadow(QFrame.Shadow.Plain)
-                sep.setFixedHeight(1); tl.addWidget(sep)
+                tl.addWidget(sep); self._tool_seps.append(sep)
             for kind in group:
                 _, label, key, icon_name = specs[kind]
                 b = QToolButton()
@@ -1058,9 +1059,10 @@ class MainWindow(QMainWindow):
                     "QToolButton:pressed { background: rgba(105, 217, 244, 70); border-color: #69D9F4; }"
                     "QToolButton:focus { border-color: #69D9F4; }")
                 b.clicked.connect(lambda checked=False, k=kind: self.add_tool(k))
-                tl.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+                tl.addWidget(b, 0, Qt.AlignmentFlag.AlignCenter)
                 self.tool_buttons[kind] = b
         tl.addStretch()
+        self.set_tools_orientation(Qt.DockWidgetArea.LeftDockWidgetArea)
 
         monitor = QWidget(); ml = QVBoxLayout(monitor)
         self.resolution = QComboBox()
@@ -1103,8 +1105,8 @@ class MainWindow(QMainWindow):
 
         self.docks = {}
         for key, title, widget, area, min_w in [
-                ("tools", "Ferramentas", tools, Qt.DockWidgetArea.LeftDockWidgetArea, 150),
-                ("monitor", "Monitor", monitor, Qt.DockWidgetArea.LeftDockWidgetArea, 150),
+                ("tools", "Ferramentas", tools, Qt.DockWidgetArea.LeftDockWidgetArea, 0),
+                ("monitor", "Monitor", monitor, Qt.DockWidgetArea.RightDockWidgetArea, 150),
                 ("props", "Propriedades", props, Qt.DockWidgetArea.RightDockWidgetArea, 275),
                 ("layers", "Camadas", layers, Qt.DockWidgetArea.RightDockWidgetArea, 200)]:
             dock = QDockWidget(title, self)
@@ -1117,9 +1119,13 @@ class MainWindow(QMainWindow):
             dock.dockLocationChanged.connect(self.layout_changed)
             dock.topLevelChanged.connect(self.layout_changed)
             dock.visibilityChanged.connect(self.layout_changed)
-        self.resizeDocks([self.docks["tools"], self.docks["monitor"]], [330, 90], Qt.Orientation.Vertical)
-        self.resizeDocks([self.docks["props"], self.docks["layers"]], [430, 270], Qt.Orientation.Vertical)
-        self.resizeDocks([self.docks["tools"], self.docks["props"]], [170, 290], Qt.Orientation.Horizontal)
+        # Ferramentas: coluna estreita à esquerda, título na vertical (não gasta largura); o seletor de
+        # resolução fica na coluna da direita, que já é larga.
+        self.docks["tools"].setFeatures(self.docks["tools"].features() | QDockWidget.DockWidgetFeature.DockWidgetVerticalTitleBar)
+        self.docks["tools"].dockLocationChanged.connect(self.set_tools_orientation)
+        self.set_tools_orientation(Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.resizeDocks([self.docks["monitor"], self.docks["props"], self.docks["layers"]], [70, 380, 250], Qt.Orientation.Vertical)
+        self.resizeDocks([self.docks["tools"], self.docks["props"]], [70, 290], Qt.Orientation.Horizontal)
         self._layout_timer = QTimer(self)
         self._layout_timer.setSingleShot(True)
         self._layout_timer.timeout.connect(self.save_layout)
@@ -1151,6 +1157,22 @@ class MainWindow(QMainWindow):
         self.restore_layout_action = QAction("Restaurar layout padrão", self)
         self.restore_layout_action.triggered.connect(self.restore_default_layout)
         menu.addAction(self.restore_layout_action)
+
+    def set_tools_orientation(self, area):
+        """Barra de ferramentas em coluna (esquerda/direita) ou em linha (topo/base)."""
+        horizontal = area in (Qt.DockWidgetArea.TopDockWidgetArea, Qt.DockWidgetArea.BottomDockWidgetArea)
+        box = QBoxLayout.Direction.LeftToRight if horizontal else QBoxLayout.Direction.TopToBottom
+        self.tools_layout.setDirection(box)
+        for sep in self._tool_seps:
+            sep.setFrameShape(QFrame.Shape.VLine if horizontal else QFrame.Shape.HLine)
+            sep.setFrameShadow(QFrame.Shadow.Plain)
+        side = 36 + 12                                     # botão + margens
+        w = self.tools_widget
+        w.setMinimumSize(0, 0); w.setMaximumSize(16777215, 16777215)
+        if horizontal:
+            w.setFixedHeight(side)
+        else:
+            w.setFixedWidth(side)
 
     def layout_changed(self, *_):
         if getattr(self, "_layout_ready", False):

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.1 — Barra de ferramentas sem espaço sobrando
+- A coluna esquerda estava larga (~170 px) porque dividia o espaço com o seletor de resolução. Agora o painel
+  **Monitor** fica na coluna da direita (acima de Propriedades) e **Ferramentas** ocupa uma coluna de ~65 px,
+  com o título na vertical; a área de edição ganhou essa largura.
+- A barra vira **linha** (separadores verticais) quando acoplada no topo ou na base, e volta a coluna na
+  esquerda/direita.
+- `LAYOUT_VERSION` 2: layouts salvos da 0.12/0.13.0 são descartados e voltam ao novo padrão (Janela >
+  Restaurar layout padrão também funciona).
+- Testes: 525 (+1 ignorado), incluindo largura da coluna e orientação nas 4 áreas.
+
 ## 0.13.0 — Barra de ferramentas com ícones
 - As 7 ferramentas (Texto, Valor de sensor, Retângulo, Círculo, Linha, Barra de progresso, Medidor circular)
   agora são botões de ícone SVG próprios (36 px, ícone de 20 px), em 3 grupos separados por um filete.

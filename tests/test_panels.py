@@ -17,7 +17,7 @@ import main as app_main  # noqa: E402
 
 L, R = Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea
 T, B = Qt.DockWidgetArea.TopDockWidgetArea, Qt.DockWidgetArea.BottomDockWidgetArea
-DEFAULT_AREAS = {"tools": L, "monitor": L, "props": R, "layers": R}
+DEFAULT_AREAS = {"tools": L, "monitor": R, "props": R, "layers": R}
 
 
 def areas(w):
@@ -187,3 +187,24 @@ def test_grid_and_project_state_unaffected_by_layout_changes(win):
     win.docks["props"].setFloating(True); win.docks["layers"].close(); win.restore_default_layout(save=False)
     assert win.project_data() == before and win.scene.grid_size == 4
     assert "layout" not in before
+
+
+def test_tools_column_is_narrow_and_buttons_fill_it(win):
+    """Sem espaço lateral sobrando: a coluna esquerda tem só a largura dos botões + título vertical."""
+    d = win.docks["tools"]
+    assert d.features() & app_main.QDockWidget.DockWidgetFeature.DockWidgetVerticalTitleBar
+    assert d.width() <= 90, d.width()
+    assert d.width() >= win.tool_buttons["text"].width()
+    assert win.centralWidget().width() > 0
+
+
+def test_tools_flow_horizontally_when_docked_on_top_or_bottom(win):
+    for area, horizontal in ((T, True), (B, True), (R, False), (L, False)):
+        win.addDockWidget(area, win.docks["tools"])
+        QApplication.processEvents()
+        ys = {b.mapTo(win.tools_widget, b.rect().topLeft()).y() for b in win.tool_buttons.values()}
+        xs = {b.mapTo(win.tools_widget, b.rect().topLeft()).x() for b in win.tool_buttons.values()}
+        assert (len(ys) == 1) if horizontal else (len(xs) == 1), area
+        assert win.tools_widget.height() <= 60 if horizontal else win.tools_widget.width() <= 60
+        shapes = {s.frameShape() for s in win._tool_seps}
+        assert shapes == {app_main.QFrame.Shape.VLine if horizontal else app_main.QFrame.Shape.HLine}
