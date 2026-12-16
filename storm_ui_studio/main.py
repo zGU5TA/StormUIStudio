@@ -1,6 +1,6 @@
 import sys, json, math
 from pathlib import Path
-from PySide6.QtCore import Qt, QPointF, QPoint, QRect, QRectF, QLineF, QTimer, Signal
+from PySide6.QtCore import Qt, QSize, QPointF, QPoint, QRect, QRectF, QLineF, QTimer, Signal
 from PySide6.QtGui import (QAction, QColor, QBrush, QPen, QFont, QPainter, QPainterPath, QImage,
                            QKeySequence, QShortcut, QPixmap, QIcon)
 from PySide6.QtWidgets import (
@@ -20,7 +20,9 @@ try:  # execução como pacote (python -m storm_ui_studio.main)
     from storm_ui_studio.components import (
         CHANNEL_KINDS, RESIZABLE_KINDS, VALUE_ALIGNS, DEFAULT_COLOR, DEFAULT_TRACK,
         GAUGE_START_DEG, GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra,
-        fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w)
+        fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w,
+        TOOL_SPECS, TOOL_GROUPS)
+    from storm_ui_studio.icons import make_icon, TipDelayStyle
     from storm_ui_studio.lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from storm_ui_studio.guide import wiring_guide
     from storm_ui_studio import edit_ops
@@ -34,7 +36,9 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from components import (
         CHANNEL_KINDS, RESIZABLE_KINDS, VALUE_ALIGNS, DEFAULT_COLOR, DEFAULT_TRACK,
         GAUGE_START_DEG, GAUGE_SWEEP_DEG, CHAR_W, CHAR_H, default_extra, merged_extra,
-        fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w)
+        fraction, value_label, text_size, STROKE_KINDS, MAX_STROKE_W, normalize_stroke_w,
+        TOOL_SPECS, TOOL_GROUPS)
+    from icons import make_icon, TipDelayStyle
     from lua_gen import compile_lua, compile_blocks, DEFAULT_LIMIT
     from guide import wiring_guide
     import edit_ops
@@ -42,7 +46,7 @@ except ImportError:  # execução como script (py storm_ui_studio/main.py) e PyI
     from rasterizer import render as render_pixels
 
 APP_NAME = "Storm UI Studio"
-APP_VERSION = "0.12.0"
+APP_VERSION = "0.13.0"
 PROJECT_FORMAT_VERSION = 4
 ROLE_KIND = 0
 ROLE_TEXT = 1
@@ -1030,11 +1034,32 @@ class MainWindow(QMainWindow):
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
 
         tools = QWidget(); tl = QVBoxLayout(tools)
-        for label, kind in [("Texto","text"),("Valor de sensor","value"),("Retângulo","rect"),
-                            ("Círculo","circle"),("Linha","line"),
-                            ("Barra de progresso","progress"),("Medidor circular","gauge")]:
-            b = QPushButton(label); b.clicked.connect(lambda checked=False,k=kind:self.add_tool(k))
-            tl.addWidget(b)
+        tl.setContentsMargins(6, 6, 6, 6); tl.setSpacing(4)
+        self.tool_buttons = {}
+        self._tip_style = TipDelayStyle()           # mantém referência (o Qt não assume a posse)
+        icon_color = self.palette().color(self.foregroundRole())
+        specs = {s[0]: s for s in TOOL_SPECS}
+        for gi, group in enumerate(TOOL_GROUPS):
+            if gi:
+                sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine); sep.setFrameShadow(QFrame.Shadow.Plain)
+                sep.setFixedHeight(1); tl.addWidget(sep)
+            for kind in group:
+                _, label, key, icon_name = specs[kind]
+                b = QToolButton()
+                b.setIcon(make_icon(icon_name, icon_color)); b.setIconSize(QSize(20, 20))
+                b.setFixedSize(36, 36)
+                b.setStyle(self._tip_style)
+                b.setToolTip(f"{label} ({key})")
+                b.setStatusTip(f"Adicionar {label.lower()} ({key})")
+                b.setAccessibleName(label)
+                b.setStyleSheet(
+                    "QToolButton { border: 1px solid transparent; border-radius: 4px; }"
+                    "QToolButton:hover { background: rgba(255, 255, 255, 20); border-color: palette(mid); }"
+                    "QToolButton:pressed { background: rgba(105, 217, 244, 70); border-color: #69D9F4; }"
+                    "QToolButton:focus { border-color: #69D9F4; }")
+                b.clicked.connect(lambda checked=False, k=kind: self.add_tool(k))
+                tl.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+                self.tool_buttons[kind] = b
         tl.addStretch()
 
         monitor = QWidget(); ml = QVBoxLayout(monitor)
@@ -1054,8 +1079,11 @@ class MainWindow(QMainWindow):
         self.layers.currentRowChanged.connect(self.layer_selected)
         ll.addWidget(self.layers, 1)
         layer_buttons = QHBoxLayout()
-        self.layer_up_btn = QPushButton("↑")
-        self.layer_down_btn = QPushButton("↓")
+        self.layer_up_btn = QPushButton(); self.layer_down_btn = QPushButton()
+        _lc = self.palette().color(self.foregroundRole())
+        for _b, _n, _t in ((self.layer_up_btn, "arrow_up", "Mover camada para cima"),
+                           (self.layer_down_btn, "arrow_down", "Mover camada para baixo")):
+            _b.setIcon(make_icon(_n, _lc)); _b.setToolTip(_t); _b.setAccessibleName(_t)
         self.layer_visibility_btn = QPushButton("Ocultar")
         self.layer_rename_btn = QPushButton("Renomear")
         self.layer_lock_btn = QPushButton("Bloquear")
@@ -1455,6 +1483,13 @@ class MainWindow(QMainWindow):
                 sc = QShortcut(QKeySequence(seq), widget)
                 sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
                 sc.activated.connect(fn)
+        # Atalhos de letra das ferramentas: só na área de edição e na barra de ferramentas (nunca
+        # no painel de propriedades nem na lista de camadas, onde o usuário digita).
+        for widget in (self.view, self.docks["tools"]):
+            for kind, _label, letter, _icon in TOOL_SPECS:
+                sc = QShortcut(QKeySequence(letter), widget)
+                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                sc.activated.connect(lambda k=kind: self.add_tool(k))
 
     LIMIT_CHOICES = (4096, 8192)
 

@@ -75,6 +75,20 @@ def line_quad(x1, y1, x2, y2, t):
 
 
 CHANNEL_KINDS = ("value", "progress", "gauge")      # objetos ligados a um canal Composite
+
+# Ferramentas da barra: (tipo, nome, atalho de uma letra, arquivo do ícone). A ordem é a da barra;
+# os grupos (texto/valor, formas, componentes) são separados por um filete.
+TOOL_SPECS = (
+    ("text", "Texto", "T", "text"),
+    ("value", "Valor de sensor", "N", "value"),
+    ("rect", "Retângulo", "R", "rect"),
+    ("circle", "Círculo", "C", "circle"),
+    ("line", "Linha", "L", "line"),
+    ("progress", "Barra de progresso", "B", "progress"),
+    ("gauge", "Medidor circular", "M", "gauge"),
+)
+TOOL_GROUPS = (("text", "value"), ("rect", "circle", "line"), ("progress", "gauge"))
+
 RESIZABLE_KINDS = ("rect", "circle", "progress", "gauge")
 VALUE_ALIGNS = ("left", "center", "right")
 

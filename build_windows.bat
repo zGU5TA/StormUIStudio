@@ -24,7 +24,7 @@ if errorlevel 1 goto error
 
 echo.
 echo [2/3] Construindo executavel...
-py -m PyInstaller --noconfirm --clean --windowed --name "Storm UI Studio" --collect-all PySide6 --paths storm_ui_studio storm_ui_studio\main.py
+py -m PyInstaller --noconfirm --clean --windowed --name "Storm UI Studio" --collect-all PySide6 --add-data "storm_ui_studio\svg_icons;svg_icons" --paths storm_ui_studio storm_ui_studio\main.py
 if errorlevel 1 goto error
 
 echo.

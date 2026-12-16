@@ -72,6 +72,7 @@ storm_ui_studio/main.py       interface (PySide6): itens, cena, canvas, inspetor
 storm_ui_studio/geometry.py   lógica pura: grade, resize, resolução, zoom
 storm_ui_studio/components.py lógica pura: tipos de objeto, extras padrão, texto 5×5, fração min/max
 storm_ui_studio/lua_gen.py    gerador de Lua (sem Qt)
+storm_ui_studio/icons.py      ícones SVG (QIcon por estado); SVGs em storm_ui_studio/svg_icons/
 tests/                        pytest
 docs/STORMWORKS_NOTES.md      pesquisa sobre o Lua/API do Stormworks
 ```
@@ -98,3 +99,9 @@ Novos objetos nascem centralizados e ajustados ao tamanho do monitor atual (evit
 telas pequenas como 32×32). "Valor de sensor" ganhou separador configurável (sem `: ` sobrando com
 rótulo vazio), dígitos mínimos com zeros à esquerda, valor de pré-visualização e alinhamento (esquerda,
 centralizado ou direita).
+
+
+## v0.13.0 — Barra de ferramentas com ícones
+As 7 ferramentas são ícones SVG com tooltip e atalhos de letra: **T** texto, **N** valor de sensor,
+**R** retângulo, **C** círculo, **L** linha, **B** barra de progresso, **M** medidor circular. Os atalhos
+só valem com o foco na área de edição ou na barra de ferramentas (não interferem na digitação).

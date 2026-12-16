@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.13.0 — Barra de ferramentas com ícones
+- As 7 ferramentas (Texto, Valor de sensor, Retângulo, Círculo, Linha, Barra de progresso, Medidor circular)
+  agora são botões de ícone SVG próprios (36 px, ícone de 20 px), em 3 grupos separados por um filete.
+  O clique continua **adicionando** o objeto (o objeto novo fica selecionado).
+- **Tooltip** com nome e atalho ("Barra de progresso (B)") após 600 ms, nome acessível e dica de status.
+- **Atalhos de letra:** T, N, R, C, L, B, M. Valem só com o foco na área de edição ou na barra de ferramentas;
+  não disparam ao digitar nos campos do painel Propriedades nem na lista de camadas (testado).
+- Botões de camada ↑ ↓ trocaram o texto Unicode por ícones SVG com tooltip.
+- Ícones em `storm_ui_studio/svg_icons/*.svg` (traço de 1,5 px, `currentColor`; cor e estado trocados em
+  `icons.py`). `build_windows.bat` passou a incluir a pasta no executável (`--add-data`).
+- Testes: 523 (+1 ignorado). Verificação por mutação: atalhos de janela inteira e remoção do alfa dos ícones
+  fazem testes falharem.
+- Não verificado: o executável do PyInstaller carregando os SVGs no Windows, a espera real do tooltip com mouse
+  e o foco por teclado visível (só testados fora da tela).
+
 ## 0.12.0 — Painéis modulares
 - Ferramentas, Monitor, Propriedades e Camadas agora são painéis nativos do Qt (`QDockWidget`): podem ser
   arrastados para qualquer lado, redimensionados na horizontal e na vertical, destacados em janelas flutuantes,

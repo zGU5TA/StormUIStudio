@@ -289,9 +289,10 @@ def test_value_item_shows_exactly_what_lua_draws(win):
 
 
 def test_new_components_in_scene_layers_and_toolbar(win):
-    assert find_button(win, "Barra de progresso") and find_button(win, "Medidor circular")
-    find_button(win, "Barra de progresso")[0].click()
-    find_button(win, "Medidor circular")[0].click()
+    assert win.tool_buttons["progress"].accessibleName() == "Barra de progresso"
+    assert win.tool_buttons["gauge"].accessibleName() == "Medidor circular"
+    win.tool_buttons["progress"].click()
+    win.tool_buttons["gauge"].click()
     kinds = [o["kind"] for o in win.scene.exportable_items()]
     assert kinds == ["progress", "gauge"]
     names = [win.layers.item(i).text() for i in range(win.layers.count())]
