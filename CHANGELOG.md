@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.2 — Calibração com o jogo real (v1.15.33)
+- Comparação pixel a pixel entre um print do jogo (`calibration_v2.lua`, retificado para 288x160) e o preview.
+  Batem exatamente: réguas, `drawRect`/`drawRectF`, triângulos e texto.
+- **Fonte real do jogo** medida para 62 caracteres (`pixelfont._MEASURED`); minúsculas aparecem como maiúsculas.
+- **`drawLine` não pinta o pixel final** (início inclusivo, fim exclusivo); o rasterizador agora faz o mesmo.
+- Confirmado no jogo: limite de **8192** caracteres por script.
+- Novo teste `tests/test_game_capture.py` (compara com `tests/data/game_v2_lit.npz`).
+- Ainda divergem: **círculos** (o jogo usa polígonos de poucos lados) e **cores** (o jogo clareia tons médios).
+  Novas folhas `calibration_v3_circulos.lua` e `calibration_v3_cores.lua` em `docs/calibracao/` para medir.
+
 ## 0.13.1 — Barra de ferramentas sem espaço sobrando
 - A coluna esquerda estava larga (~170 px) porque dividia o espaço com o seletor de resolução. Agora o painel
   **Monitor** fica na coluna da direita (acima de Propriedades) e **Ferramentas** ocupa uma coluna de ~65 px,

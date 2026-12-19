@@ -113,10 +113,11 @@ def test_lua_generator_makes_outline_cover_exact_box():
 def test_line_bresenham_endpoints_and_diagonal():
     fb = Framebuffer(10, 10); fb.color = (5, 5, 5)
     fb.line(1, 1, 6, 6)
-    assert [(i, i) for i in range(1, 7)] == [(x, y) for x in range(10) for y in range(10) if px(fb, x, y) == (5, 5, 5)]
+    # medido no jogo (v1.15.33): o ponto inicial é pintado e o final NÃO
+    assert [(i, i) for i in range(1, 6)] == [(x, y) for x in range(10) for y in range(10) if px(fb, x, y) == (5, 5, 5)]
     fb = Framebuffer(10, 10); fb.color = (5, 5, 5)
     fb.line(8, 2, 1, 2)
-    assert {(x, 2) for x in range(1, 9)} == {(x, y) for x in range(10) for y in range(10) if px(fb, x, y) == (5, 5, 5)}
+    assert {(x, 2) for x in range(2, 9)} == {(x, y) for x in range(10) for y in range(10) if px(fb, x, y) == (5, 5, 5)}
 
 
 def test_triangle_and_circle_fill_are_hard_and_inside():
@@ -153,7 +154,7 @@ def test_text_cells_and_lowercase_as_uppercase():
 
 def test_text_position_is_exact_top_left():
     fb = Framebuffer(30, 12); fb.color = (8, 8, 8)
-    fb.text(7, 3, "I")
+    fb.text(7, 3, "A")
     xs = [x for x in range(30) for y in range(12) if px(fb, x, y) == (8, 8, 8)]
     ys = [y for x in range(30) for y in range(12) if px(fb, x, y) == (8, 8, 8)]
     assert min(xs) == 7 and min(ys) == 3 and max(ys) == 7   # glifo 5 de altura

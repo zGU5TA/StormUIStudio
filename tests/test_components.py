@@ -74,11 +74,12 @@ def test_value_lua_generation_respects_custom_fields():
 
 
 def test_value_alignment_pixels_expand_in_expected_direction():
+    # 88 e 888: glifos '8' ocupam as 4 colunas (a conta não depende do desenho de '1' ou '9')
     base = {"kind": "value", "x": 16, "y": 4, "text": "", "color": "#FFFFFF", "channel": 1}
     for align in ("left", "center", "right"):
-        obj = {**base, "extra": {"decimals": 0, "digits": 0, "align": align, "preview": 99}}
-        d99, _, _ = render(draw_calls([obj], {1: 99}), 48, 16)
-        d100, _, _ = render(draw_calls([obj], {1: 100}), 48, 16)
+        obj = {**base, "extra": {"decimals": 0, "digits": 0, "align": align, "preview": 88}}
+        d99, _, _ = render(draw_calls([obj], {1: 88}), 48, 16)
+        d100, _, _ = render(draw_calls([obj], {1: 888}), 48, 16)
         fb99, fb100 = Framebuffer(48, 16), Framebuffer(48, 16)
         fb99.px[:], fb100.px[:] = d99, d100
         xs99 = [x for x in range(48) for y in range(16) if fb99.get_pixel(x, y) != (0, 0, 0)]

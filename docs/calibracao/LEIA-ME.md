@@ -24,3 +24,10 @@ não permite medir pixels com segurança. A v2 acrescenta:
 Como enviar: print de frente e em tela cheia; se possível dois (monitor inteiro e um zoom do canto
 superior esquerdo). `reference_preview_v2.png` é o que o Studio desenha hoje (3×), **não** é uma imagem do jogo.
 Para comparar: o rasterizador do Studio (`rasterizer.render`) aplicado a este script produz essa imagem.
+
+
+## Versão 3 (círculos e cores)
+- `calibration_v3_circulos.lua`: contornos e preenchidos de r = 1 a 16, mais r = 18, 19, 20 e 24.
+- `calibration_v3_cores.lua`: rampas de cinza, vermelho, verde e azul (0 a 255 de 16 em 16) e 5 cores comuns.
+Mesmo procedimento: print de frente, tela cheia, sem zoom. `reference_preview_circulos.png` e
+`reference_preview_cores.png` são o que o Studio desenha hoje, não imagens do jogo.

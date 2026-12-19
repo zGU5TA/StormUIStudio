@@ -9,7 +9,8 @@ Convenções (todas num só lugar para serem calibradas com docs/calibracao):
 * drawRect: contorno de 1 px que ocupa (w+RECT_OUTLINE_EXTRA)×(h+RECT_OUTLINE_EXTRA);
 * drawCircle/drawCircleF: o jogo desenha polígonos, não círculos perfeitos — aqui um
   polígono com max(16, 4*round(r*2/4)) lados (múltiplo de 4);
-* drawLine: Bresenham entre os pontos arredondados (extremos inclusos);
+* drawLine: Bresenham entre os pontos arredondados; o ponto inicial é pintado e o FINAL NÃO
+  (medido no jogo: drawLine(100,12,130,12) acende x=100..129);
 * drawText: glifos 4×5 com avanço de 5 px, canto superior esquerdo em (x, y).
 Detalhes que dependem da GPU/driver no jogo (arredondamento de formas preenchidas) não
 são reproduzíveis com certeza absoluta.
@@ -100,10 +101,13 @@ class Framebuffer:
         dx, dy = abs(x2 - x1), -abs(y2 - y1)
         sx, sy = (1 if x1 < x2 else -1), (1 if y1 < y2 else -1)
         err = dx + dy
+        if x1 == x2 and y1 == y2:
+            self.set_pixel(x1, y1)                 # linha de comprimento 0: 1 px (não medido)
+            return
         for _ in range(dx - dy + 2):
-            self.set_pixel(x1, y1)
             if x1 == x2 and y1 == y2:
-                break
+                break                              # extremo final exclusivo (medido no jogo)
+            self.set_pixel(x1, y1)
             e2 = 2 * err
             if e2 >= dy:
                 err += dy; x1 += sx
